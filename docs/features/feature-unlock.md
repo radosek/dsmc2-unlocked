@@ -26,9 +26,15 @@ camera-type tag table (which tag maps to which factory type and camera ID) is in
 
 Capability is bounded by two things the camera-type value does not change:
 
-1. **The sensor.** Resolution and the sensor family are physical. A 5K body does
-   not become 8K by relabelling it. Crossgrades only make sense *inside one sensor
-   family*, and only for the software-gated layer on top.
+1. **The sensor.** The sensor family is physical. A 5K-family body does not become
+   an 8K body by relabelling it. Crossgrades only make sense *inside one sensor
+   family*, and only for the software-gated layer on top. Within a family, though,
+   the usable resolution can be larger than the model's badge suggests: the
+   SCARLET-W carries a Dragon die that the firmware soft-crops to 5120×2700 for the
+   SCARLET-W manifest, and relabelling that body into a Dragon-6K model brings the
+   **6K format up on the same sensor** (the 6K image pipeline configures and reaches
+   the record-ready state on hardware). So "resolution is fixed" is really "the
+   *sensor* is fixed" — the ceiling is the die, and the badge can sit below it.
 2. **A hardware-capability table.** The firmware carries a **114-entry capability
    table** (`HW_CAP_*`). The `hw_cap` module loads each capability's state from
    **both the settings database and licence files**, keyed to the board identity.

@@ -41,16 +41,22 @@ keys, and tools behind them are in [docs/keys.md](firmware/keys.md),
 - **Model identity is configuration.** You can change the camera-type value without
   swapping the binary. **Capability is not only configuration.** It is bounded by
   the sensor and by per-body hardware-capability flags.
-- **Sensor resolution is fixed hardware.** A 5K body cannot become 8K. The lineup
-  uses genuinely different sensors across models.
+- **The sensor is fixed hardware.** A 5K-family body cannot become an 8K body. The
+  lineup uses genuinely different sensors across models. But the *usable* resolution
+  is the die's ceiling, not the badge: a SCARLET-W's Dragon die is soft-cropped to
+  5K for its manifest, and relabelling that body into a Dragon-6K model brings 6K up
+  on the same sensor (confirmed to configure and reach record-ready on hardware).
 - **Frame rate and resolution are sensor-physical, not software gates.** Traced in
   firmware: max frame rate = sensor pixel clock (320/250 MHz) ÷ readout timing per
   format (`tg_getFormatMaximumFramerate`); the headline caps (e.g. 400/200/120) are
   rails *above* the real per-format limits, not a lock holding back a higher number.
-  Likewise resolution is keyed off the physical 1-wire sensor-module part number, not
-  a flag. So **no software FPS or resolution unlock exists** — a given body does what
-  its sensor allows. Crossgrades only make sense inside one sensor family, and only
-  for the genuinely software-gated layer (capability flags below).
+  The per-format resolution list comes from the model **manifest**, which the
+  camera-type value selects — so a crossgrade *can* change which formats are offered
+  (e.g. a Dragon-6K relabel exposes 6K on a SCARLET-W die). What stays fixed is the
+  sensor itself: there is **no software unlock that exceeds the die's physical
+  ceiling**, and frame rate within a format remains sensor-physical. Crossgrades only
+  make sense inside one sensor family, and only for the manifest/software-gated layer
+  (capability flags below).
 - **HDMI monitor output tops out at 1080p.** The firmware's display-preset set
   offers only `1080P (HD)` and `720P (HD)` on the brain HDMI port; the only UHD
   display presets are `DISPLAY_PRESET_UHDSDI_*` and the rear `UHDSDI` channel —
