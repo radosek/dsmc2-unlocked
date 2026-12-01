@@ -10,7 +10,7 @@ The codes and error strings documented here were reverse-engineered directly fro
 
 | Symptom / Code | Subsystem | Physical Meaning | Immediate Field Action |
 |---|---|---|---|
-| **`Error: 0x01`** (On-Screen Modal) | Hardware Boot / IOB & ISP | Primary board initialization failure. Main CPU got no response from internal I/O Board or ISP board. | Strip to bare brain, use official AC adapter (no batteries), check internal board flex ribbons. |
+| **`Error: 0x01`** (On-Screen Modal) | Hardware Boot / Sensor Board (DSMC2), IOB & ISP (DSMC1) | Primary board initialization failure. On DSMC2 the sensor board never returned its ID; on DSMC1 the main CPU got no response from the IOB or ISP. | Strip to bare brain, use official AC adapter (no batteries), check sensor and internal board flex ribbons. |
 | **`Error: 0x1D` / `0x11D`** | Peripheral / Accessory Bus | Accessory communication timeout or pogo pin short on startup. | Detach handles, top plates, and lens mounts; clean gold leaf pins. |
 | **`Error: 0x20` / `0x00000020`** | Media / SSD Controller | Storage interface timeout or partition table corruption. | Secure Format SSD in camera or via REDCINE-X PRO; clean MINI-MAG pins. |
 | **`I2C error... LMH0340`** | SDI Video Output | Fried SDI serializer chip from hot-plugging BNC or ground loop ESD. | SDI port blown. Test HDMI / LCD output to verify brain; replace SDI driver IC or IOB. |
@@ -56,7 +56,7 @@ When diagnosing a non-functioning RED camera, follow this sequence before tearin
 
 ---
 
-## 3. Startup Modal Dialog Codes (`Error: 0x01`, `0x1D`, `0x20`)
+## 3. Startup Modal Dialog Codes (`0x01`–`0x07`, `0x1D`, `0x20`)
 
 There is a fundamental difference between **rolling debug log telemetry** (`log.data`, `dsmcdbg log`) and **on-screen bootloader modal dialogs**:
 - Rolling debug logs record fine-grained runtime events and driver messages.
@@ -67,7 +67,53 @@ There is a fundamental difference between **rolling debug log telemetry** (`log.
   Camera will shut down.
   ```
 
-### `Error: 0x01` — Primary Board / Coprocessor Init Failure
+### The complete startup-code table (DSMC2, FW 7.4.1)
+
+These seven codes come from one shared error latch in the app firmware, so any of them can
+appear in the same "Startup Error / Error: 0x0N" modal. Each one maps to a single check:
+
+| Code | What actually failed | First thing to check |
+|:---:|---|---|
+| **`0x01`** | Sensor board did not return its ID register (`dragon_get_rev()` read 0 after 16 tries) | Sensor power rail, sensor flex/connector, sensor board |
+| **`0x02`** | `/env` failed its signature check | `SIGNATURE`/`SIGNATURE2`/`SIGNATURE3` + the signed variables (see `0x02` section below) |
+| **`0x03`** | A board's 1-Wire part/serial **does not match** the `BOARD_*` values stored in `/env` | `test 1wire scan` vs `BOARD_<X>_PART_NUM`/`SERIAL_NUM`; board swap? |
+| **`0x04`** | A board's 1-Wire info is **not present** in `/env` at all | Same as `0x03`; `/env` restored from another body? |
+| **`0x05`** | Unknown camera model (`CAMERA_TYPE`/`CAMERA_SUB_TYPE`/`RES_TIER` resolves to `UNKNOWN`) | `/env` `CAMERA_TYPE`/`CAMERA_SUB_TYPE`; a cleared `/env` |
+| **`0x06`** | `SENSOR_TYPE` out of range (the log prints the value; valid is `< 0x10`) | `/env` `SENSOR_TYPE`; crossgrade/cross-flash |
+| **`0x07`** | Sensor→ISP **X12 12-lane link never achieved lane alignment** | Sensor interconnect reseat, sensor flex, ISP1, sensor clock/thermal |
+
+Notes that save time in the field:
+
+- **Only `0x05`, `0x06`, and `0x07` on sensor-variant 3 bodies get their own explanatory
+  dialog.** The others — including `0x02`, the most common real failure — use the generic
+  "Startup Error" modal with just the code.
+- **`0x03`/`0x04` only appear on bodies whose `/env` carries the RSA signatures**
+  (`SIGNATURE2`/`SIGNATURE3`). With only the 16-byte MD5 `SIGNATURE`, the board check is
+  skipped and the camera reports `0x02` instead. With `SIGNATURE2` only, the Left/Right Side
+  Boards are not compared (they are covered by `SIGNATURE3`).
+- **A board whose 1-Wire serial cannot be read is skipped silently** by the `0x03`/`0x04`
+  check, so a transplanted board can "pass" on a body that never had a serial recorded for
+  it. That is why a board swap sometimes shows no error and then fails later.
+- **The codes share one latch, last one wins.** A camera can have several real faults and
+  still show only the last code raised before preview start. In boot order:
+  `0x02`/`0x05` (NAND `/env`) → `0x03`/`0x04` (1-Wire boards) → `0x06` (sensor type) →
+  `0x01` (sensor board) → `0x07` (X12 at preview).
+
+> Deeper technical detail: `dsmc2-sdk/findings/boot/STARTUP_ERROR_CODES.md` (all raise sites,
+> the signature-tier gate, notification routing) and `STARTUP_ERROR_0X02.md` (the five `0x02`
+> failure modes plus the extra-`/env`-file case).
+
+### `Error: 0x01` — Sensor Board / Coprocessor Init Failure
+
+> **DSMC2 (Weapon, Epic-W, Scarlet-W, Raven, Monstro, Helium, Gemini):** `0x01` is raised by
+> `weapon_sensor_board_init()` when the sensor board never answers — `dragon_get_rev()` reads
+> the sensor ID register 16 times and returns `0`. The log just before it is
+> `dragon rev id = 0x0`. It means **"no answer"**, not "wrong revision": a sensor that
+> answers with an out-of-range ID (`0x40`–`0x9F` and `0xC0`–`0xFF` are the valid ranges) does
+> **not** raise `0x01`; it just is not marked initialized and fails later, elsewhere. Treat it
+> as a **sensor board / sensor power / sensor interconnect** fault first; the IOB/ISP
+> description below applies mainly to the DSMC1-era bodies.
+
 - **Affected Bodies**: SCARLET-X, EPIC-X (DSMC1), and early DSMC2 brains.
 - **Root Cause**: During early boot, the main ARM supervisor processor performs a power-good and communication ping over the inter-board bus (SPI/I2C/mailbox) to the secondary coprocessor boards:
   - **IOB (I/O Board)**: Manages SSD/SATA storage, HDMI/SDI video outputs, and external peripheral control.
@@ -85,6 +131,39 @@ There is a fundamental difference between **rolling debug log telemetry** (`log.
 2. **Use Official RED AC Adapter**: Disconnect all batteries. Plug the official RED AC power supply directly into the DC IN jack to eliminate battery voltage sag.
 3. **Connect Only a Known-Good RED Touch/LCD**: Boot with only the display connected to observe the splash sequence.
 4. **Hardware Flex Inspection (If Persistent)**: If bare-brain AC boot still produces `Error: 0x01`, open the brain chassis and inspect, clean (with 99% isopropyl alcohol), and reseat the high-density board-to-board flex cables. Verify power rail test points against schematic voltages.
+
+---
+
+### `Error: 0x02` — Environment Variables Not Verified
+
+This is the most common DSMC2 startup error and the most misunderstood: it is **not** a
+media, SSD, NAND-mount or calibration fault. The camera's boot code reads `/env` from
+internal NAND, recomputes the signature over the variables that are supposed to be signed,
+and compares it with the stored signature files.
+
+- **Root Cause**: one of the following
+  1. `SIGNATURE` (a 16-byte MD5 over the `d2` variables) is missing or does not match;
+  2. both `SIGNATURE2` and `SIGNATURE3` are missing;
+  3. `SIGNATURE2` is present but its RSA-PSS check fails;
+  4. `SIGNATURE3` is present but its RSA-PSS check fails;
+  5. a signed variable was changed — `SERIAL_NUMBER`, `CAMERA_TYPE`, `CAMERA_SUB_TYPE`,
+     `SENSOR_TYPE`, `MAC_ADDRESS`, `SERIAL_MUX`, `DEMO_MODE`, `AUTO_BOOT`, or any
+     `BOARD_IOB/ISP/SENSOR/RSB/LSB_{VALID,PART_NUM,SERIAL_NUM}`;
+  6. an **extra** signature-covered `/env` file exists that was not part of the signed
+     message (for example `BOARD_OMAP_*` files left behind by a crossgrade or MFG session).
+- **What it means practically**: editing the serial, changing camera/sensor type (e.g. a 6K
+  crossgrade), swapping a physical ISP/LSB/RSB/sensor board, or restoring another body's
+  `/env` will trigger it. The stock signatures were made with RED's private key, so the only
+  clean fixes are restoring the original `/env` byte-exact, or re-signing with your own key
+  and a custom firmware that trusts it.
+- **Do not chase** calibration, SSD, or NAND errors for `0x02` — they produce different
+  symptoms (calibration is rejected/deleted separately; a missing SSD does not raise a
+  startup error at all).
+- **Triage**: `env` shell command (prints the signature warning), `test 1wire scan`,
+  and a `/env` listing. Compare the signed variable set, not just the `SIGNATURE*` files.
+
+> Full failure-mode analysis, the "extra file" case and the repair procedure:
+> `dsmc2-sdk/findings/boot/STARTUP_ERROR_0X02.md`.
 
 ---
 

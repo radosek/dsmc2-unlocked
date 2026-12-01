@@ -50,11 +50,17 @@ This part matters for crossgrades:
 ## What this means, and what it does not
 
 The model **name** is configuration — the camera-type value selects branding, the
-resource manifest, and defaults, and can be changed without swapping the binary
-(confirmed). It does **not** follow that one model becomes another: capability is
-bounded by the sensor (a 5K body has a 5K sensor; no flag makes it 8K) and by the
-per-body hardware-capability flags. The full reasoning, the capability table, and
-the "crossgrade gains are unverified on the device" caveat are in
+resource manifest, and defaults, and can be changed without swapping the binary.
+This is now **confirmed end-to-end on hardware**: changing `CAMERA_TYPE` in `/env`
+on a running body (re-signing the small signed env block so it verifies) makes the
+camera boot and report as the target model, with that model's resource manifest and
+defaults active — no binary swap, no combo reflash.
+
+It does **not** follow that one model becomes another in every respect: capability
+is still bounded by the sensor and by the per-body hardware-capability flags. What
+the relabel *does* give is the target model's software layer — branding, manifest,
+format list and defaults — on top of whatever the sensor can physically deliver.
+The full reasoning and the capability table are in
 [feature-unlock.md](features/feature-unlock.md); this page owns only the camera-type tag
 table above.
 

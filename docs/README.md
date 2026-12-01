@@ -15,6 +15,7 @@ Start here. Docs are grouped by topic; each folder below is a theme.
 - [firmware/keys.md](firmware/keys.md) — the keys: where they live, how they were recovered, what each opens
 - [firmware/extraction.md](firmware/extraction.md) — pulling the filesystem and firmware image off the camera
 - [firmware/log-decode.md](firmware/log-decode.md) — decoding the camera's obfuscated log
+- [firmware/error-codes.md](firmware/error-codes.md) — error-code dictionary: the startup codes `0x01`–`0x07`, state 34, XAUI/SDI/fan faults, log triage
 
 ## Access & shell — [access/](access/)
 
