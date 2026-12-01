@@ -37,7 +37,7 @@ jobs:
       CC_wasm32_unknown_unknown: clang
       AR_wasm32_unknown_unknown: llvm-ar
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # clang + llvm-ar for the wasm32 C build; libudev for the native serialport backend
       - run: sudo apt-get update && sudo apt-get install -y clang llvm libudev-dev pkg-config
       - uses: dtolnay/rust-toolchain@stable
@@ -51,10 +51,10 @@ jobs:
           for c in dsmc-core dsmc-fw-core dsmcdbg; do
             cargo test --manifest-path tools/$c/Cargo.toml
           done
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
         with:
           package_json_file: web/package.json
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 26
           cache: pnpm
@@ -65,7 +65,7 @@ jobs:
           pnpm wasm
           pnpm test
           pnpm build
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: web/dist
 
@@ -81,4 +81,4 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
