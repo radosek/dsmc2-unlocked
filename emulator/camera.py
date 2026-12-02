@@ -86,7 +86,7 @@ class Dsmc2Camera:
     WAIT_FOR_INIT_FLAGS_ADDR = 0x8066C7D8
 
     # ThreadX Global Symbols
-    TX_THREAD_CREATED_PTR = 0x8149CE68
+    TX_THREAD_CREATED_PTR = 0x8149CE64   # _tx_thread_created_ptr (_tx_thread_create @0x80e9dcec links here)
     TX_THREAD_CURRENT_PTR = 0x8149CE60
     TX_THREAD_EXECUTE_PTR = 0x8149DDE8
 
@@ -1550,6 +1550,48 @@ class Dsmc2Camera:
     def get_serial_logs(self) -> List[str]:
         """Fetch system logs from UART4."""
         return list(self.uarts[4].completed_lines)
+
+    # ThreadX created-object lists (FW 7.4.1, sdk findings/rtos/TX_KERNEL_GLOBALS.tsv):
+    # kind -> (created_ptr, created_count, object ID, created_next offset, {field: offset} to report)
+    TX_OBJECT_LISTS = {
+        "thread":      (0x8149CE64, 0x8149DE10, 0x54485244, 0x8C, {"entry_exit_notify": 0xBC, "red_1ac": 0x1AC, "red_1b0": 0x1B0}),
+        "semaphore":   (0x8149DE48, 0x8149DE4C, 0x53454D41, 0x14, {"put_notify": 0x1C}),
+        "event_flags": (0x8149DE0C, 0x8149DE08, 0x4456444E, 0x18, {"set_notify": 0x24}),
+        "queue":       (0x8149CE48, 0x8149DE50, 0x51554555, 0x30, {"send_notify": 0x38, "red_ext": 0x3C}),
+        "byte_pool":   (0x8149CE4C, 0x8149DE58, 0x42595445, 0x2C, {"red_ext": 0x34}),
+        "block_pool":  (0x8149CE50, 0x8149DE54, 0x424C4F43, 0x28, {"red_ext0": 0x30, "red_ext1": 0x34}),
+        "mutex":       (0x8149DE5C, 0x8149DE60, 0x4D555445, 0x20, {}),
+        "timer":       (0x8149DEF4, 0x8149DEF0, 0x4154494D, 0x24, {}),
+    }
+
+    def get_tx_objects(self) -> Dict[str, Any]:
+        """Walk every ThreadX created-object list and report each object's address plus the
+        notify / extension words listed in TX_OBJECT_LISTS (which ones are ever non-zero)."""
+        out: Dict[str, Any] = {}
+        for kind, (head, count, oid, nxt, fields) in self.TX_OBJECT_LISTS.items():
+            entry: Dict[str, Any] = {"created_count": None, "walked": 0, "objects": [], "error": None}
+            try:
+                n = self.bus.read_u32(self.fw(count))
+                entry["created_count"] = n
+                cur = self.bus.read_u32(self.fw(head))
+                seen: Set[int] = set()
+                while cur and cur not in seen and len(seen) < max(n, 0) and len(seen) < 4096:
+                    seen.add(cur)
+                    if self.bus.read_u32(cur) != oid:
+                        entry["error"] = f"bad object ID at 0x{cur:08X}"
+                        break
+                    obj = {"address": f"0x{cur:08X}"}
+                    for name, off in fields.items():
+                        obj[name] = f"0x{self.bus.read_u32(cur + off):08X}"
+                    entry["objects"].append(obj)
+                    cur = self.bus.read_u32(cur + nxt)
+                entry["walked"] = len(entry["objects"])
+            except Exception as e:  # noqa: BLE001 - report, keep walking the other lists
+                entry["error"] = str(e)
+            entry["nonzero"] = {name: sum(1 for o in entry["objects"] if int(o[name], 16))
+                                for name in fields}
+            out[kind] = entry
+        return out
 
     def get_threads(self) -> List[Dict[str, Any]]:
         """Inspect and return all ThreadX RTOS threads from memory."""
