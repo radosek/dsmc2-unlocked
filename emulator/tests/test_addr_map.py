@@ -187,3 +187,20 @@ def test_expect_compares_in_stock_addresses():
     assert compare_boot(run("0x80FCC368", "0x80950508"), ref) == []
     bad = compare_boot(run("0x80FCC368", "0x80950508", state="READY"), ref)
     assert bad == ["thread 'T' state: QUEUE expected, got READY"]
+
+
+def test_tx_objects_walks_created_lists(files):
+    ws, stock, _, _ = files
+    cam = Dsmc2Camera(str(ws))
+    cam.load_firmware(str(stock))
+    a, b = 0x81400000, 0x81400100
+    for obj, nxt in ((a, b), (b, a)):
+        cam.bus.write_mem(obj, struct.pack("<I", 0x53454D41))
+        cam.bus.write_mem(obj + 0x14, struct.pack("<I", nxt))
+    cam.bus.write_mem(b + 0x1C, struct.pack("<I", 0x80001234))
+    cam.bus.write_mem(cam.fw(0x8149DE48), struct.pack("<I", a))
+    cam.bus.write_mem(cam.fw(0x8149DE4C), struct.pack("<I", 2))
+    sem = cam.get_tx_objects()["semaphore"]
+    assert sem["created_count"] == 2 and sem["walked"] == 2 and sem["error"] is None
+    assert sem["nonzero"] == {"put_notify": 1}
+    assert sem["objects"][1] == {"address": f"0x{b:08X}", "put_notify": "0x80001234"}

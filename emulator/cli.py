@@ -221,12 +221,18 @@ def cmd_run(args):
 def cmd_inspect(args):
     """Inspect ThreadX RTOS, MMIO registers, VFS, or camera state."""
     cam = make_camera(args)
-    cam.boot()
+    if args.late_init:
+        cam.boot_to_late_init(kernel_instructions=args.instructions)
+    else:
+        cam.boot(initial_instructions=args.instructions)
 
     data = {}
 
     if args.threads or args.all:
         data["threads"] = cam.get_threads()
+
+    if args.tx_objects or args.all:
+        data["tx_objects"] = cam.get_tx_objects()
 
     if args.mmio or args.all:
         data["unknown_mmio"] = {
@@ -249,6 +255,13 @@ def cmd_inspect(args):
             print(f"\n--- ThreadX RTOS Threads ({len(data['threads'])}) ---")
             for t in data["threads"]:
                 print(f"  [{t['name']:<30}] State: {t['state']:<10} Prio: {t['priority']:<3} SP: {t['sp']} Entry: {t.get('entry')}")
+
+        if "tx_objects" in data:
+            print("\n--- ThreadX objects (created lists) ---")
+            for kind, e in data["tx_objects"].items():
+                nz = ", ".join(f"{k} non-zero in {v}" for k, v in e["nonzero"].items()) or "-"
+                err = f"  ERROR: {e['error']}" if e["error"] else ""
+                print(f"  {kind:<12} count {e['created_count']}  walked {e['walked']}  {nz}{err}")
 
         if "vfs" in data:
             print(f"\n--- Camera Environment (/env) ---")
@@ -377,6 +390,10 @@ def main():
     # Subcommand: inspect
     p_inspect = subparsers.add_parser("inspect", help="Inspect RTOS, MMIO, VFS, or camera state")
     p_inspect.add_argument("--threads", action="store_true", help="Dump ThreadX RTOS threads")
+    p_inspect.add_argument("--tx-objects", action="store_true",
+                           help="Walk every ThreadX created-object list (notify + extension words)")
+    p_inspect.add_argument("-n", "--instructions", type=int, default=45_000_000, help="Instructions to boot before inspecting")
+    p_inspect.add_argument("--late-init", action="store_true", help="Boot through late driver init before inspecting")
     p_inspect.add_argument("--mmio", action="store_true", help="Dump unknown MMIO accesses")
     p_inspect.add_argument("--vfs", action="store_true", help="Dump VFS mounts and environment")
     p_inspect.add_argument("--rcp", action="store_true", help="Dump camera parameters (RCP)")
