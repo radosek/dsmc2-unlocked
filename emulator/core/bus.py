@@ -78,6 +78,8 @@ class SystemBus:
         self.strict_mode = bool(strict_mode)
         self.default_ack_value = int(default_ack_value) & 0xFFFFFFFF
         self.devices: Dict[int, Tuple[int, Device]] = {}  # base_addr -> (size, device)
+        # 4 KiB page -> devices overlapping it, in registration order (rebuilt on register_device)
+        self._dev_pages: Dict[int, Tuple[Tuple[int, int, Device], ...]] = {}
         self.read_callbacks = []
         self.write_callbacks = []
         self.unknown_reads: Dict[int, int] = {}
@@ -160,6 +162,7 @@ class SystemBus:
                 f"at 0x{base_addr:08X} (size=0x{size:X})"
             )
         self.devices[base_addr] = (size, device)
+        self._dev_pages = {}
         end_addr = base_addr + size - 1
         # Devices inside 0x40000000..0x7FFFFFFF are covered by the primary bus hooks; attach
         # scoped hooks for external MMIO windows (e.g., GPMC CS2 FPGA aperture @ 0x1C000000).
@@ -185,7 +188,15 @@ class SystemBus:
         return violations
 
     def _find_device(self, address: int) -> Optional[Tuple[int, Device]]:
-        for base, (size, dev) in self.devices.items():
+        # Same first-match-in-registration-order result as scanning self.devices, but only over
+        # the devices overlapping this 4 KiB page (this runs on every MMIO access).
+        page = address >> 12
+        cands = self._dev_pages.get(page)
+        if cands is None:
+            lo, hi = page << 12, (page + 1) << 12
+            cands = tuple((b, sz, d) for b, (sz, d) in self.devices.items() if b < hi and b + sz > lo)
+            self._dev_pages[page] = cands
+        for base, size, dev in cands:
             if base <= address < base + size:
                 return (address - base, dev)
         return None
@@ -221,7 +232,6 @@ class SystemBus:
     def _install_bus_hooks(self):
         """Install Unicorn memory hooks across the peripheral MMIO window and unmapped regions."""
         def hook_mem_read(uc, access, address, size, value, user_data):
-            pc = self.cpu.pc
             val = self.default_ack_value
             match = self._find_device(address)
             if match is not None:
@@ -248,7 +258,7 @@ class SystemBus:
                 except Exception:
                     val = self.default_ack_value
             else:
-                self._record_unmapped_access("read", address, size, pc)
+                self._record_unmapped_access("read", address, size, self.cpu.pc)
                 val = self.default_ack_value
                 if size == 1:
                     uc.mem_write(address, bytes([val & 0xFF]))
@@ -257,20 +267,23 @@ class SystemBus:
                 elif size == 4:
                     uc.mem_write(address, struct.pack("<I", val & 0xFFFFFFFF))
 
-            for cb in self.read_callbacks:
-                cb(pc, address, size, val)
+            if self.read_callbacks:
+                pc = self.cpu.pc
+                for cb in self.read_callbacks:
+                    cb(pc, address, size, val)
 
         def hook_mem_write(uc, access, address, size, value, user_data):
-            pc = self.cpu.pc
             match = self._find_device(address)
             if match is not None:
                 offset, dev = match
                 dev.write(offset, size, value)
             elif not self.is_ram(address):
-                self._record_unmapped_access("write", address, size, pc, value)
+                self._record_unmapped_access("write", address, size, self.cpu.pc, value)
 
-            for cb in self.write_callbacks:
-                cb(pc, address, size, value)
+            if self.write_callbacks:
+                pc = self.cpu.pc
+                for cb in self.write_callbacks:
+                    cb(pc, address, size, value)
 
         def hook_mem_unmapped(uc, access, address, size, value, user_data):
             pc = self.cpu.pc

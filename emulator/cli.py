@@ -38,6 +38,7 @@ def new_camera(args) -> Dsmc2Camera:
     path = getattr(args, "addr_map", None)
     cam = Dsmc2Camera(get_workspace_root(), addr_map=AddrMap.load(path) if path else None)
     cam.firmware_path = getattr(args, "firmware", None)
+    cam.fast_idle = bool(getattr(args, "fast_idle", False))
     return cam
 
 
@@ -363,6 +364,8 @@ def main():
     p_boot.add_argument("-n", "--instructions", type=int, default=45_000_000, help="Initial instructions to execute")
     p_boot.add_argument("-f", "--firmware", type=str, default=None, help="Path to dsmc_program.mem")
     p_boot.add_argument("--json", action="store_true", help="Output machine-readable JSON")
+    p_boot.add_argument("--fast-idle", action="store_true",
+                        help="Skip scheduler idle spinning (budget = emulated time; not for lockstep comparisons)")
     p_boot.add_argument("--late-init", action="store_true",
                         help="After the kernel budget, drive the scheduler past the idle park into "
                              "late driver init (Driver/Starter threads spawned, CRYPT/RTC/FileX init run)")

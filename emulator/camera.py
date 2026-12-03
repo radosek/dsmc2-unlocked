@@ -173,6 +173,12 @@ class Dsmc2Camera:
         self.workspace_root = os.path.abspath(workspace_root)
         self.addr_map = addr_map if addr_map is not None else AddrMap()
         self.firmware_path: Optional[str] = None   # None: the slot's dsmc_program.mem
+        # Idle fast-forward: when the scheduler idle loop is reached with no thread to run and no
+        # deliverable interrupt, end the slice there instead of spinning to its end. The next slice
+        # starts with the next timer tick, so a slice is a tick of emulated time either way and
+        # the instruction budget counts emulated time, not executed instructions. Off by default:
+        # lockstep tools (movetest, diverge) compare exact instruction counts.
+        self.fast_idle = False
         self.reset_pc = self.fw(FirmwareManager.DEFAULT_RESET_PC)
         self.reset_sp = FirmwareManager.DEFAULT_SP
         self.irq_vector = self.fw(FirmwareManager.DEFAULT_IRQ_VECTOR)
@@ -262,6 +268,13 @@ class Dsmc2Camera:
             # Cheap guards first (this fires on every idle-loop iteration): only touch memory /
             # deliver when an unmasked line is actually pending and IRQs are enabled.
             if not intc.has_pending_irq() or not cpu.are_interrupts_enabled():
+                if self.fast_idle:
+                    try:
+                        exec_ptr = struct.unpack("<I", uc.mem_read(exec_ptr_addr, 4))[0]
+                    except Exception:
+                        exec_ptr = 1
+                    if exec_ptr == 0:
+                        uc.emu_stop()
                 return
             try:
                 exec_ptr = struct.unpack("<I", uc.mem_read(exec_ptr_addr, 4))[0]
