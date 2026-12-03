@@ -156,6 +156,12 @@ python -m emulator.cli run --web-port 8765 --no-browser
    python -m emulator.cli boot --instructions 45000000 --json
    ```
 2. Inspect the JSON output for `pc`, `sp`, `cpsr`, `threads`, and `unknown_mmio_count`.
+3. For long boots add `--fast-idle`: when the ThreadX idle loop is reached with no thread to run and
+   no deliverable interrupt, the slice ends there instead of spinning to its end. Each slice is one
+   timer tick either way, so the firmware sees the same ticks and reaches the same state — the
+   1G-instruction budget then means emulated time, not executed instructions. Measured on stock
+   7.4.1 at `-n 1500000000`: 18.7 s instead of ~440 s, identical threads, states and run counts.
+   Do not use it with `--expect`, `diverge` or the move test, which compare exact instruction counts.
 
 ### Boot a Relinked Image (Moved Sections)
 vbrain names firmware addresses (reset/IRQ handlers, ThreadX globals and TCBs, the idle loop, seeded RAM cells, stubbed helpers) as stock 7.4.1 addresses. A relinked image whose sections moved ships an `addrmap.tsv` (`stock_start stock_end layout_start section` per row; addresses outside every row are fixed: MMIO, heap, DMA pool, stack). Pass it with `--addr-map` (`boot`, `run`, `inspect`): every one of those addresses is translated, and the result also carries the final PC/SP and each thread's TCB/entry/stack mapped back to stock addresses. Reset PC, SP and the IRQ handler come from the image's own vector header; a base stub `ldr pc, [pc, #-4]; .word <vectors>` is followed.
