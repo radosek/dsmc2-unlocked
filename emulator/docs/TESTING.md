@@ -34,6 +34,7 @@ emulator/tests/
 ├── test_milestones_3_and_4.py      # UDF MINI-MAG, N-frame R3D record, playback, LUT/CDL, Wi-Fi/RFTP
 ├── test_nand_mount.py              # NAND flash YAFFS /env mount verification
 ├── test_nand_ondie_ecc.py          # Micron on-die ECC (0x90) round-trip and YAFFS2 /env synthesis
+├── test_native_accel.py            # Native shim: NAND byte-queue semantics + native/Python boot equivalence
 ├── test_peripherals.py             # OMAP3 INTC, GPTimers, UARTs, GPIOs, EDID, and maXTouch
 ├── test_pr_fixes.py                # Regression tests for locks, snapshots, RAM bus hooks, behavioral hooks
 ├── test_r3d_recording.py           # REDCODE .R3D ISO container and .RMD XML sidecar generation

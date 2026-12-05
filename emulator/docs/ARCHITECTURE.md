@@ -103,6 +103,18 @@ The `SystemBus` models the physical address space of the Texas Instruments DM372
 - **TrustZone Monitor**: Intercepts `smc #0` instructions at `0x80A294AC` and `0x80A294B0`, sets `R0 = 0`, and increments `PC` by 4.
 - **IRQ Injection**: When `CPSR` bit 7 is 0 (IRQs enabled) and `OmapIntc` reports a pending interrupt, `inject_irq()` switches to IRQ mode (`0x12`), saves `PC` and `CPSR`, and jumps to `0x80829F00`.
 
+### 3.1a `native` accelerator (`emulator/core/native.py`, `emulator/native/busfast.c`)
+- Optional C shim behind the hooks that CPython cannot afford per instruction. It links against
+  nothing: Python passes `uc_hook_add` / `uc_reg_read` / `uc_reg_write` / `uc_mem_read` /
+  `uc_emu_stop` from the already-loaded `libunicorn` as function pointers.
+- Currently hosts `_install_idle_wake_hook`: it runs once per scheduler idle-loop iteration while
+  the RTOS has no ready thread (most of a boot). State is mirrored from Python, not duplicated —
+  `OmapIntc` pushes the pending-IRQ predicate, `ArmCpu`/`Dsmc2Camera` push the IRQ vector and the
+  `TX_THREAD_EXECUTE_PTR` cell, so the C body performs the same in-place IRQ delivery.
+- Loaded in three tiers: prebuilt binary in `emulator/native/prebuilt/`, one-time compile into a
+  cache dir, or no shim (pure-Python hooks). `VBRAIN_NO_NATIVE=1` forces the Python path;
+  `tests/test_native_accel.py` proves both paths boot identically.
+
 ### 3.2 `SystemBus` (`emulator/core/bus.py`)
 - Maps DDR, SRAM, and MMIO regions in Unicorn.
 - Routes reads and writes in `0x40000000`–`0x7FFFFFFF` to registered `Device` instances.

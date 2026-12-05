@@ -57,6 +57,13 @@ def test_web_studio_serves_frame(web_server):
     assert len(data) > 10_000
 
 
+def test_web_studio_serves_hdmi_frame(web_server):
+    """The HDMI preview route composes under the lock and encodes outside it."""
+    resp = urllib.request.urlopen(web_server["url"] + "/api/video/hdmi")
+    assert resp.status == 200
+    assert resp.read()[:2] == b"\xff\xd8"
+
+
 def test_web_studio_status_api(web_server):
     """Verify GET /api/status returns live telemetry and camera state."""
     url = web_server["url"] + "/api/status"

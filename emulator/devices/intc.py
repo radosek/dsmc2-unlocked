@@ -5,6 +5,7 @@ Implements the 96-channel MPU interrupt controller at 0x48200000.
 
 from typing import Optional, List
 from emulator.core.bus import Device
+from emulator.core import native
 
 
 class OmapIntc(Device):
@@ -21,6 +22,32 @@ class OmapIntc(Device):
         self.ilr: List[int] = [0] * 96          # Interrupt Priority and Steering
         self.active_irq: Optional[int] = None
         self.sysconfig = 0
+        self.cpu = None                      # set by Dsmc2Camera: engine for the native pending mirror
+        self._pending_mirror: Optional[bool] = None
+
+    def _pending(self) -> bool:
+        """Any unmasked line asserted — exactly what ``has_pending_irq()`` decides."""
+        for bank in range(3):
+            if self.itr[bank] & ~self.mir[bank] & 0xFFFFFFFF:
+                return True
+        return False
+
+    def _sync_native(self):
+        """Mirror the pending predicate into the native idle-wake hook.
+
+        The hook runs inside ``emu_start`` for every idle-loop iteration, so it cannot call back
+        into Python to ask; the value is pushed here, on the only events that can change it
+        (assert / deassert / mask or ISR register writes). No-op without the native shim.
+        """
+        nat = native.active()
+        if nat is None:
+            return
+        pending = self._pending()
+        if pending != self._pending_mirror:
+            self._pending_mirror = pending
+            cpu = getattr(self, "cpu", None)
+            if cpu is not None:
+                nat.set_irq_pending(cpu, pending)
 
     def assert_irq(self, irq: int):
         """Raise an interrupt line."""
@@ -38,6 +65,7 @@ class OmapIntc(Device):
             self.itr[bank] &= ~bit
             if self.active_irq == irq:
                 self.active_irq = self._find_next_irq()
+                self._sync_native()
             else:
                 self._evaluate_irqs()
 
@@ -46,6 +74,7 @@ class OmapIntc(Device):
         self.active_irq = self._find_next_irq()
         if self.active_irq is not None and self.on_irq_asserted:
             self.on_irq_asserted()
+        self._sync_native()
 
     def _find_next_irq(self) -> Optional[int]:
         for bank in range(3):

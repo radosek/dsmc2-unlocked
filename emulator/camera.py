@@ -15,6 +15,7 @@ from emulator.core.cpu import ArmCpu
 from emulator.core.addrmap import AddrMap
 from emulator.core.firmware import FirmwareManager
 from emulator.core.bus import SystemBus
+from emulator.core import native
 from emulator.core.trace_probe import TraceProbe
 from emulator.devices.sidekick import SidekickMcu
 from emulator.devices.intc import OmapIntc
@@ -216,7 +217,9 @@ class Dsmc2Camera:
         # starts with the next timer tick, so a slice is a tick of emulated time either way and
         # the instruction budget counts emulated time, not executed instructions. Off by default:
         # lockstep tools (movetest, diverge) compare exact instruction counts.
-        self.fast_idle = False
+        self._fast_idle = False
+        self._idle_wake_native = False
+        self._idle_exec_ptr_addr = 0
         self.reset_pc = self.fw(FirmwareManager.DEFAULT_RESET_PC)
         self.reset_sp = FirmwareManager.DEFAULT_SP
         self.irq_vector = self.fw(FirmwareManager.DEFAULT_IRQ_VECTOR)
@@ -272,6 +275,30 @@ class Dsmc2Camera:
         """Stock 7.4.1 firmware address -> address in the loaded image (identity without a map)."""
         return self.addr_map.to_fw(stock_addr)
 
+    @property
+    def fast_idle(self) -> bool:
+        return self._fast_idle
+
+    @fast_idle.setter
+    def fast_idle(self, value: bool):
+        self._fast_idle = bool(value)
+        self._sync_native_idle()
+
+    @property
+    def idle_wake_backend(self) -> str:
+        """Which implementation serves the scheduler idle-wake interrupt delivery."""
+        return "native" if getattr(self, "_idle_wake_native", False) else "python"
+
+    def _sync_native_idle(self):
+        """Push the settings the native idle-wake hook reads (exec list pointer, IRQ vector,
+        fast-idle flag). Cheap no-op when the native shim is not in use."""
+        if not getattr(self, "_idle_wake_native", False):
+            return
+        nat = native.active()
+        if nat is None:
+            return
+        nat.idle_config(self.cpu, self._idle_exec_ptr_addr, self.cpu.irq_vector, self._fast_idle)
+
     def to_stock(self, fw_addr: int) -> int:
         """Address in the loaded image -> stock 7.4.1 address."""
         return self.addr_map.to_stock(fw_addr)
@@ -311,9 +338,23 @@ class Dsmc2Camera:
                 self.cpu.mu.hook_del(self._idle_wake_hook_handle)
             except Exception:
                 pass
+            self._idle_wake_hook_handle = None
         exec_ptr_addr = self.fw(self.TX_THREAD_EXECUTE_PTR)
         idle = self.fw(self.IDLE_LOOP_ENTRY)
 
+        # Native hook first: this callback runs once per idle-loop iteration for as long as the
+        # RTOS has no ready thread, so the Python version's ~900 ns/iteration is most of a boot.
+        # The C body is the same logic (pending flag mirrored by OmapIntc, IRQ vector mirrored by
+        # ArmCpu), and semantics are identical -- proven by tests/test_native_accel.py.
+        nat = native.get()
+        if nat is not None and nat.install_idle_hook(
+                self.cpu, idle, exec_ptr_addr, self.cpu.irq_vector, self._fast_idle):
+            self._idle_wake_native = True
+            self._idle_exec_ptr_addr = exec_ptr_addr
+            nat.set_irq_pending(self.cpu, self.intc.has_pending_irq())
+            return
+
+        self._idle_wake_native = False
         intc = self.intc
         cpu = self.cpu
 
@@ -426,6 +467,11 @@ class Dsmc2Camera:
         old_logs = list(self.uarts[4].completed_lines) if hasattr(self, "uarts") and 4 in self.uarts else []
 
         # 1. Initialize Core Architecture
+        old_cpu = getattr(self, "cpu", None)
+        if old_cpu is not None:
+            nat = native.active()
+            if nat is not None:
+                nat.remove_idle_hook(old_cpu)   # free this engine's slot in the native shim
         self.cpu = ArmCpu()
         self.cpu.addr_map = self.addr_map
         self.cpu.irq_vector = self.irq_vector
@@ -433,6 +479,7 @@ class Dsmc2Camera:
 
         # 2. Interrupt Controller
         self.intc = OmapIntc()
+        self.intc.cpu = self.cpu   # the native idle hook needs the engine the pending flag belongs to
 
         self._idle_wake_hook_handle = None
         self._install_idle_wake_hook()
@@ -691,6 +738,7 @@ class Dsmc2Camera:
             self.irq_vector = self.fw(FirmwareManager.DEFAULT_IRQ_VECTOR)
         self.entry_from_header = vec is not None
         self.cpu.irq_vector = self.irq_vector
+        self._sync_native_idle()
         self.cpu.pc = self.reset_pc
         self.cpu.sp = self.reset_sp
         self.cpu.cpsr = ArmCpu.MODE_SVC | 0xC0 # Supervisor mode, IRQ/FIQ disabled
