@@ -30,10 +30,12 @@ Fidelity is tracked honestly in `MODEL_FIDELITY_AUDIT.md` / `FIDELITY_MATRIX.md`
     + 6-word stolen-instruction trampoline) for real-HW deployment.
   - **Tip 2 (`emulator/coprocessors/xtensa.py`, `emulator/devices/sidekick.py`, `emulator/ui/web.py`)**:
     `Dsmc2Camera._install_asic_upload_hooks()` observes the real firmware reading `/image2/{isp,iob0,iob1}/{dram,iram}.bin`,
-    writing segments into `XtensaCore`, and executing decoded Tensilica Xtensa LX instructions (`ENTRY`, `L32R`, `MOVI.N`,
-    `S32I.N`, `L32I.N`, `ADDI`, `SLLI`/`SRLI`/`EXTUI`, `WSR`/`RSR`, `RETW.N`, `CALL`/`J`/branches) upon reset release,
-    with IOB0/IOB1 local MMIO doorbells (`0x3FFE8000`) bridged directly to `IobXauiWindow.notify_xtensa_doorbell()`;
-    `SidekickMcu` bridges rotary/button events over RCP2 + `UART3` RX IRQ 74 and serves a live 220 × 176 OLED via Web Studio (`/api/sidekick/*`).
+    writing segments into `XtensaCore`, and executing decoded Tensilica Xtensa LX windowed/core instructions
+    from each core's real reset vector (`0x40001000` ISP, `0x40000400` IOB0/IOB1, differentially verified
+    against GNU `xtensa-esp-elf-objdump` across reset init, `.bss` clear, and `call4`/`entry` into `main()`),
+    with IOB0/IOB1 local MMIO doorbells (`0x3FFE8000`) bridged to `IobXauiWindow.notify_xtensa_doorbell()`.
+    `SidekickMcu` (`sidehd.1.bin` STM32F303, `#$SIDEHD` ASCII UART1 + GPIOA quadrature) relays `FUILCD*`
+    over `USART2` to `FlatUiDisplay` (160 × 128 RGB OLED) served via Web Studio (`/api/sidekick/*`).
 
 ## The hard frontier (the real difficulty, per collaborator Daniel)
 Getting raw image data INTO and BETWEEN the ASICs: compression + SATA medium via IOB/FPGA. DSMC has

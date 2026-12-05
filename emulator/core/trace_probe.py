@@ -134,10 +134,9 @@ class TraceProbe:
         self.detach()
         self._attached_cam = cam
         mu = cam.cpu.mu
-        addr_map = cam.cpu.addr_map
 
         for stock_pc, (label, kind) in self.points.items():
-            target_pc = addr_map.to_loaded(stock_pc) if hasattr(addr_map, "to_loaded") else stock_pc
+            target_pc = cam.fw(stock_pc)
 
             def _cb(_uc, address, _size, _ud, lbl=label, k=kind, spc=stock_pc):
                 if len(self.events) >= self.max_events:
@@ -193,9 +192,8 @@ class TraceProbe:
     ) -> List[HwPatchDescriptor]:
         """Generate real-HW patch descriptors reading displaced words from loaded RAM."""
         descriptors: List[HwPatchDescriptor] = []
-        addr_map = cam.cpu.addr_map
         for idx, (stock_pc, (label, _kind)) in enumerate(sorted(self.points.items())):
-            target_pc = addr_map.to_loaded(stock_pc) if hasattr(addr_map, "to_loaded") else stock_pc
+            target_pc = cam.fw(stock_pc)
             raw = cam.cpu.mu.mem_read(target_pc, 4)
             displaced_insn = struct.unpack("<I", raw)[0]
             trampoline_addr = trampoline_base + idx * stride_bytes

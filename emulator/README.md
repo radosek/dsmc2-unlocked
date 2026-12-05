@@ -74,7 +74,7 @@ The automated test suite (`emulator/tests/`, 215 tests across 38 test modules) v
 - **Coprocessors, XAUI & Sidekick MCU (`emulator/coprocessors/`, `emulator/devices/sidekick.py`)**:
   - Models Tensilica Xtensa cores (`IOB0`, `IOB1`, `ISP1`, `ISP2`), C2C doorbells (`0x3FFE8000`, `0x4FFE8000`), `IobXauiWindow` (`0x1C000000` + SATA3 shadow SREGs), `IobMailboxDevice` (`0xA5800000`), and real-FW ASIC IRAM/DRAM upload hooks.
   - Models the TI TMS320C64x+ DSP (`rdc_dsp_app.out` COFF loader), `OmapMailbox` (`0x48094000`), `OmapIva2Mmu` (`0x5D000000` + `IVA2_MEM` `0x5C000000`), DSPLink IPC queues, `CImagingServer`, and `RAudioServer`.
-  - Models `SidekickMcu` (Flash/SRAM, rotary/button matrix, 220 × 176 monochrome OLED status display).
+  - Models `SidekickMcu` (`sidehd.1.bin`, STM32F303: 256 KB Flash / 40 KB SRAM, `USART1`/`USART2`/`GPIOA`, `#$SIDEHD` ASCII protocol, no on-chip display) + downstream `FlatUiDisplay` (`flatui.1.bin`, 160 × 128 RGB OLED over `USART2`).
 - **Audio, Video, Recording & Networking**: Generates 48 kHz stereo PCM/WAV audio streams, 1080p HDMI frames (`CLEAN`, `BROADCAST_TALLY`, `FRAME_GUIDES`), UDF 2.01 MINI-MAG images, `.R3D`/`.RMD` recording and playback (`RedUi`), `RedpineRs9113Wifi`, and `RftpServer`.
 - **RED Command Protocol (`emulator/rcp/`)**: Runs a TCP server on port 1111, RCP2 wire framing, DSL automation engine (`SET`, `GET`, `ASSERT`, `WAIT`, `RAMP`, `TRIGGER`), and verified real-FW CDB2 SQLite `GET`/`SET` round-trips (`fw_cdb2_get_uint32`, `fw_cdb2_set_uint32`).
 - **Web Studio (`emulator/ui/web.py`)**: Serves a browser UI on port 8765 using the Python standard library. Provides a 1024 × 576 MJPEG display stream, touch input, physical buttons, MINI-MAG firmware loader, and diagnostic panels.

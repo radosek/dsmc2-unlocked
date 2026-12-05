@@ -1,12 +1,13 @@
 """
 Regression tests for emulator/docs/DEPTH_ROADMAP.md Priorities 1, 2, and 3:
-  1. YAFFS2 multi-object /image2 partition staging (cdb2/factory.db + Xtensa blobs)
-  2. Real-FW CDB2 GET & SET round-trip through /image2/cdb2/factory.db and /data/cdb2/user.db
-  3. TraceProbe runtime milestone capture & real-HW stolen-instruction trampoline export
-  4. Real-FW ISP/IOB IRAM & DRAM blob upload into emulated XtensaCore instances
-  5. Sidekick MCU core + 220x176 monochrome OLED + rotary/button peripherals
+  1. YAFFS2 multi-object /image2 partition staging (cdb2/factory.db + presets + Xtensa blobs)
+  2. Real-FW CDB2 GET/SET/RESET/Preset round-trip & SATA_HostInit/PortReset
+  3. TraceProbe AddrMap translation & real-HW stolen-instruction trampoline export
+  4. Xtensa LX ISA regression checks + differential objdump verification on real ISP/IOB binaries
+  5. RE-grounded Sidekick STM32F303 (#$SIDEHD) + FlatUI 160x128 RGB OLED model
 """
 
+import re
 import struct
 import sqlite3
 import tempfile
@@ -15,6 +16,13 @@ import pytest
 
 from conftest import requires_firmware
 from emulator.camera import Dsmc2Camera
+from emulator.coprocessors.xtensa import (
+    Iob0Coprocessor,
+    Iob1Coprocessor,
+    IspCoprocessor,
+    XtensaCore,
+)
+from emulator.core.addrmap import AddrMap
 from emulator.core.trace_probe import (
     TraceProbe,
     encode_arm_branch,
@@ -30,7 +38,7 @@ from emulator.devices.nand_image import (
     build_yaffs_tree_chunks,
     write_image_partition,
 )
-from emulator.devices.sidekick import SidekickMcu
+from emulator.devices.sidekick import FlatUiDisplay, SidekickMcu
 
 
 # ---------------------------------------------------------------------------
@@ -137,20 +145,32 @@ def test_xtensa_upload_segment_tracks_iram_and_dram(tmp_path):
 def test_sidekick_mcu_controls_and_oled(tmp_path):
     cam = Dsmc2Camera(str(tmp_path))
     sk: SidekickMcu = cam.sidekick
-    assert sk.OLED_WIDTH == 220
-    assert sk.OLED_HEIGHT == 176
-    assert len(sk.framebuffer) == 220 * 176
+    # RE-grounded STM32F303 (sidehd.1.bin) + downstream FlatUI (flatui.1.bin)
+    assert sk.FLASH_SIZE == 256 * 1024
+    assert sk.SRAM_SIZE == 40 * 1024
+    assert sk.APP_FLASH_BASE == 0x08020000
+    assert sk.INITIAL_SP == 0x200048E0
+    assert sk.OLED_WIDTH == FlatUiDisplay.OLED_WIDTH == 160
+    assert sk.OLED_HEIGHT == FlatUiDisplay.OLED_HEIGHT == 128
+    assert len(sk.framebuffer) == 160 * 128 * 3
+    assert len(sk.flatui.framebuffer_rgb565) == 160 * 128 * 2
+
+    # Camera link handshake speaks ASCII #$SIDEHD:C|S:<cmd>: (not RCP2)
+    assert sk.handle_camera_frame("#$SIDEHD:C:SMWHO:") == "#$SIDEHD:S:SMWHO:SIDEHD:"
+    assert sk.handle_camera_frame("#$SIDEHD:C:SMVER:") == "#$SIDEHD:S:SMVER:1:0:"
+    assert sk.handle_camera_frame("#$SIDEHD:C:FUIBRT:75:") == "#$FUI:S:FUIBRTAK:"
+    assert sk.flatui.brightness == 75
 
     before_pixels = bytes(sk.framebuffer)
     res_rot = sk.press_button("ROTARY_CW")
-    assert res_rot["cmd"] == "$S:ISO:1000"
-    assert res_rot["rcp2_packet"] is not None
-    assert "ISO:1000" in res_rot["rcp2_packet"]
-    # Verify RCP2 bridge updated UART3 RX queue and synced back from camera RCP state
+    assert res_rot["sidehd_frame"].startswith("#$SIDEHD:S:KEYCODE:")
+    assert res_rot["sidehd_frame"] == sk.usart1_tx[-1]
+    # Scroll wheel quadrature advances GPIOA IDR + relays FUILCD update over USART2 to FlatUI
+    assert (sk.gpioa_idr & 0x3) == 0b01
+    assert len(sk.usart2_tx) >= 1 and sk.usart2_tx[-1].startswith("#$FUI:C:FUILCD:")
     assert len(cam.uarts[3].rx_queue) > 0
     assert cam.rcp.state["iso"] == "1000"
     assert sk.telemetry["iso"] == 1000
-    assert len(sk.rx_frames) >= 1
     assert bytes(sk.framebuffer) != before_pixels
 
     png = sk.render_oled_png_bytes()
@@ -159,36 +179,197 @@ def test_sidekick_mcu_controls_and_oled(tmp_path):
     res_menu = sk.press_button("MENU")
     assert res_menu["active_page"] == "ISO"
     assert sk.get_status()["oled_lit_pixels"] > 100
+    assert sk.get_status()["oled_resolution"] == "160x128"
 
     cam.rcp.state["iso"] = "1600"
     sk.sync_from_camera(cam)
     assert sk.telemetry["iso"] == 1600
 
 
-def test_xtensa_real_fw_binaries_execute_lx_instructions(tmp_path):
-    slot_dir = os.path.join(
-        os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
-        "firmware_store",
-        "unpacked",
-        "scarlet_w_7_4_1",
-        "slot",
-    )
-    isp_iram = os.path.join(slot_dir, "isp", "iram.bin")
-    isp_dram = os.path.join(slot_dir, "isp", "dram.bin")
-    iob0_iram = os.path.join(slot_dir, "iob0", "iram.bin")
-    iob0_dram = os.path.join(slot_dir, "iob0", "dram.bin")
-    if not (os.path.exists(isp_iram) and os.path.exists(iob0_iram)):
+def test_xtensa_decoder_isa_regressions():
+    """Verify every Xtensa LX instruction fixed from GNU xtensa-esp-elf-as/objdump review."""
+    base = XtensaCore.RESET_VECTOR
+
+    def _run_one(insn_bytes: bytes, setup=None, pc: int = base):
+        c = Iob0Coprocessor()
+        c.state = XtensaCore.STATE_RUNNING
+        c.pc = pc
+        off = pc - c.IRAM_BASE
+        c.iram[off : off + len(insn_bytes)] = insn_bytes
+        if setup:
+            setup(c)
+        mnem = c.decode_and_step()
+        return c, mnem
+
+    # RET (0x000080 -> 80 00 00) & RETW (0x000090 -> 90 00 00) & JX a3 (0x0003a0 -> a0 03 00)
+    c, m = _run_one(bytes.fromhex("800000"), lambda x: x.regs.__setitem__(0, base + 0x20))
+    assert m == "RET" and c.pc == base + 0x20
+
+    def _setup_retw(x):
+        x.windowbase = 2
+        x.windowstart = 0b101
+        x.ar[0] = 0
+        x.regs[0] = (1 << 30) | ((base + 0x40) & 0x3FFFFFFF)
+
+    c, m = _run_one(bytes.fromhex("900000"), _setup_retw)
+    assert m == "RETW" and c.windowbase == 1 and c.pc == base + 0x40
+
+    c, m = _run_one(bytes.fromhex("a00300"), lambda x: x.regs.__setitem__(3, base + 0x80))
+    assert m == "JX" and c.pc == base + 0x80
+
+    # WSR.SAR a2 (20 03 13) and RSR.PS a2 (20 e6 03)
+    c, m = _run_one(bytes.fromhex("200313"), lambda x: x.regs.__setitem__(2, 17))
+    assert m == "WSR.SAR" and c.sar == 17
+
+    c, m = _run_one(bytes.fromhex("20e603"), lambda x: setattr(x, "ps", 0x00050020))
+    assert m == "RSR.PS" and c.regs[2] == 0x00050020
+
+    # SLLI / SRLI / SRAI / EXTUI with distinct register a5 and varying shift/mask nibbles
+    c, m = _run_one(bytes.fromhex("c03511"), lambda x: x.regs.__setitem__(5, 0xABCD))
+    assert m == "SLLI" and c.regs[3] == 0xABCD0
+
+    c, m = _run_one(bytes.fromhex("c03501"), lambda x: x.regs.__setitem__(5, 0xABCD))
+    assert m == "SLLI" and c.regs[3] == ((0xABCD << 20) & 0xFFFFFFFF)
+
+    c, m = _run_one(bytes.fromhex("503741"), lambda x: x.regs.__setitem__(5, 0x12345))
+    assert m == "SRLI" and c.regs[3] == (0x12345 >> 7)
+
+    c, m = _run_one(bytes.fromhex("503721"), lambda x: x.regs.__setitem__(5, 0xFFFFF000))
+    assert m == "SRAI" and c.regs[3] == ((0xFFFFF000 - 0x100000000) >> 7 & 0xFFFFFFFF)
+
+    c, m = _run_one(bytes.fromhex("503431"), lambda x: x.regs.__setitem__(5, 0x80000000))
+    assert m == "SRAI" and c.regs[3] == ((0x80000000 - 0x100000000) >> 20 & 0xFFFFFFFF)
+
+    c, m = _run_one(bytes.fromhex("503834"), lambda x: x.regs.__setitem__(5, 0xABCD))
+    assert m == "EXTUI" and c.regs[3] == 0xB
+
+    c, m = _run_one(bytes.fromhex("503455"), lambda x: x.regs.__setitem__(5, 0xABC00000))
+    assert m == "EXTUI" and c.regs[3] == ((0xABC00000 >> 20) & 0x3F)
+
+    # BEQZ.N a2, +12 (8c c2) / BNEZ.N a2, +10 (cc a2) / MOVI.N a2, 5 (0c 52)
+    c, m = _run_one(bytes.fromhex("8cc2"), lambda x: x.regs.__setitem__(2, 0))
+    assert m == "BEQZ.N" and c.pc == base + 12 + 4
+
+    c, m = _run_one(bytes.fromhex("cca2"), lambda x: x.regs.__setitem__(2, 7))
+    assert m == "BNEZ.N" and c.pc == base + 10 + 4
+
+    c, m = _run_one(bytes.fromhex("0c52"), lambda x: x.regs.__setitem__(2, 99))
+    assert m == "MOVI.N" and c.regs[2] == 5
+
+    # BLTZ a2 (96 62 02) / BGEZ a2 (d6 32 02) / BEQI a2, 4 (26 42 20) / BLTUI a2, 4 (b6 42 14)
+    c, m = _run_one(bytes.fromhex("966202"), lambda x: x.regs.__setitem__(2, 0xFFFFFFFF))
+    assert m == "BLTZ" and c.pc == base + 0x26 + 4
+
+    c, m = _run_one(bytes.fromhex("d63202"), lambda x: x.regs.__setitem__(2, 0))
+    assert m == "BGEZ" and c.pc == base + 0x23 + 4
+
+    c, m = _run_one(bytes.fromhex("264220"), lambda x: x.regs.__setitem__(2, 4))
+    assert m == "BEQI" and c.pc == base + 0x20 + 4
+
+    c, m = _run_one(bytes.fromhex("b64214"), lambda x: x.regs.__setitem__(2, 2))
+    assert m == "BLTUI" and c.pc == base + 0x14 + 4
+
+    # L32R one-extension when imm16 < 0x8000 (LITBASE=0 -> uses one-extended negative offset)
+    def _setup_l32r_litbase(x):
+        x.litbase = 0x40001001  # LITBASE active: base = 0x40001000
+        # off32 = ((0xFFFF0000 | 0xFFFF) << 2) = -4 -> literal at 0x40000FFC
+        struct.pack_into("<I", x.iram, 0x0FFC, 0xCAFEBABE)
+
+    c, m = _run_one(bytes.fromhex("21ffff"), _setup_l32r_litbase)
+    assert m == "L32R" and c.regs[2] == 0xCAFEBABE
+
+    # upload_segment must NOT reset pc back to IRAM_BASE on IRAM writes
+    core = IspCoprocessor()
+    core.pc = 0x40001234
+    core.upload_segment(0x40001000, b"\x06\x00\x00\x00")
+    assert core.pc == 0x40001234
+
+
+def test_trace_probe_and_asic_hooks_translate_addr_map(tmp_path):
+    """Verify TraceProbe and ASIC upload hooks translate stock PCs through AddrMap."""
+    delta = 0x2000
+    relink_map = AddrMap([(0x80000000, 0x82000000, 0x80000000 + delta, ".text")])
+    cam = Dsmc2Camera(str(tmp_path))
+    cam.set_addr_map(relink_map)
+
+    assert cam.fw(cam.CDB2_INIT_ADDR) == cam.CDB2_INIT_ADDR + delta
+    probe = cam.install_trace_probe()
+    assert len(probe._hook_handles) == len(probe.points)
+
+    # Seed displaced instructions at relinked PCs and confirm patch table targets relinked addrs
+    for stock_pc in probe.points:
+        cam.bus.write_u32(stock_pc + delta, 0xE92D4FF0)
+    patches = probe.build_hw_patch_table(cam)
+    by_label = {p.label: p for p in patches}
+    assert by_label["cdb2_init"].target_pc == cam.CDB2_INIT_ADDR + delta
+
+    # Firing UC_HOOK_CODE on relinked PCs triggers TraceProbe and translated ASIC upload hooks
+    cam.cpu.sp = 0x881D0000
+    cam.bus.write_u32(cam.CDB2_INIT_ADDR + delta + 4, 0xE1A00000)
+    cam.cpu.run(cam.CDB2_INIT_ADDR + delta, cam.CDB2_INIT_ADDR + delta + 4, count=1)
+    assert "cdb2_init" in probe.milestones_hit()
+    assert probe.events[0].pc == cam.CDB2_INIT_ADDR + delta
+    assert probe.events[0].stock_pc == cam.CDB2_INIT_ADDR
+
+    # Trigger translated IOB_WORD_WRITE_ADDR hook at stock_pc + delta
+    cam._active_iob_upload_core = 0
+    cam.cpu.set_r(0, 0x40000400)
+    cam.cpu.set_r(1, 0xDEADBEEF)
+    cam.bus.write_u32(cam.IOB_WORD_WRITE_ADDR + delta, 0xE1A00000)
+    cam.bus.write_u32(cam.IOB_WORD_WRITE_ADDR + delta + 4, 0xE1A00000)
+    cam.cpu.run(cam.IOB_WORD_WRITE_ADDR + delta, cam.IOB_WORD_WRITE_ADDR + delta + 4, count=1)
+    assert cam.iob0.iram_uploaded_bytes == 4
+    assert struct.unpack_from("<I", cam.iob0.iram, 0x400)[0] == 0xDEADBEEF
+
+
+def test_xtensa_real_fw_binaries_differential_objdump():
+    """Differential test: step real ISP/IOB0/IOB1 binaries from RESET_VECTOR vs GNU objdump."""
+    base_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    slot_dir = os.path.join(base_dir, "firmware_store", "unpacked", "scarlet_w_7_4_1", "slot")
+    fixture_path = os.path.join(os.path.dirname(__file__), "fixtures", "xtensa_reset_objdump.txt")
+    if not os.path.exists(os.path.join(slot_dir, "isp", "iram.bin")):
         pytest.skip("requires unpacked Scarlet-W Xtensa binaries")
 
-    cam = Dsmc2Camera(str(tmp_path))
-    assert cam.isp1.load_binaries(isp_iram, isp_dram) is True
-    cam.isp1.release_reset()
-    assert cam.isp1.real_instructions_retired >= 4
-    assert cam.isp1.last_decoded_mnemonic != "NONE"
+    ref: dict = {}
+    sec = None
+    with open(fixture_path, "r", encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if line.startswith("[") and line.endswith("]"):
+                sec = line[1:-1]
+                ref[sec] = {}
+                continue
+            m = re.match(r"^([0-9a-fA-F]+):\s+[0-9a-fA-F]+\s+([a-zA-Z0-9_.]+)", line)
+            if m and sec:
+                ref[sec][int(m.group(1), 16)] = m.group(2).lower()
 
-    assert cam.iob0.load_binaries(iob0_iram, iob0_dram) is True
-    cam.iob0.release_reset()
-    assert cam.iob0.real_instructions_retired >= 2
+    cases = [
+        ("isp", IspCoprocessor(), 5390, 0x40003F50),
+        ("iob0", Iob0Coprocessor(), 3900, 0x40004388),
+        ("iob1", Iob1Coprocessor(), 650, 0x40002388),
+    ]
+    for name, core, steps, expected_main in cases:
+        iram = os.path.join(slot_dir, name, "iram.bin")
+        dram = os.path.join(slot_dir, name, "dram.bin")
+        assert core.load_binaries(iram, dram) is True
+        core.release_reset(initial_steps=0)
+        assert core.pc == core.RESET_VECTOR
+
+        visited = set()
+        for step_idx in range(steps):
+            pc = core.pc
+            visited.add(pc)
+            mnem = core.decode_and_step().lower()
+            assert pc in ref[name], f"{name} step {step_idx}: PC 0x{pc:08X} ({mnem}) missing from objdump"
+            assert mnem == ref[name][pc], (
+                f"{name} step {step_idx} @ 0x{pc:08X}: emu={mnem} != objdump={ref[name][pc]}"
+            )
+
+        assert core.real_instructions_retired == steps
+        # Reset handler ran WSR.PS/WINDOWBASE/WINDOWSTART/EXCSAVE, cleared .bss, and CALL4 entered main()
+        assert expected_main in visited
+        assert (core.ps & 0x00040020) == 0x00040020
+        assert core.windowbase >= 1
 
 
 def test_sidekick_web_studio_api(tmp_path):
@@ -206,7 +387,9 @@ def test_sidekick_web_studio_api(tmp_path):
     try:
         base = f"http://127.0.0.1:{port}"
         st = json.loads(urllib.request.urlopen(base + "/api/sidekick/status").read().decode())
-        assert st["oled_resolution"] == "220x176"
+        assert st["oled_resolution"] == "160x128"
+        assert st["app_flash_base"] == "0x08020000"
+        assert st["initial_sp"] == "0x200048E0"
 
         req = urllib.request.Request(
             base + "/api/sidekick/button",
@@ -216,6 +399,7 @@ def test_sidekick_web_studio_api(tmp_path):
         )
         btn_res = json.loads(urllib.request.urlopen(req).read().decode())
         assert btn_res["status"] == "ok"
+        assert btn_res["event"]["sidehd_frame"].startswith("#$SIDEHD:S:KEYCODE:")
         assert btn_res["sidekick"]["telemetry"]["iso"] == 1000
 
         png = urllib.request.urlopen(base + "/api/sidekick/oled.png").read()

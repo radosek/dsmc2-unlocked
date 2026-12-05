@@ -280,6 +280,14 @@ class Dsmc2Camera:
         self.cpu.irq_vector = self.irq_vector = self.fw(FirmwareManager.DEFAULT_IRQ_VECTOR)
         self.reset_pc = self.fw(FirmwareManager.DEFAULT_RESET_PC)
         self._install_idle_wake_hook()
+        if getattr(self, "_sync_call_hooks_installed", False):
+            for h in getattr(self, "_sync_call_hook_handles", []):
+                self.remove_hook(h)
+            self._sync_call_hook_handles = []
+            self._sync_call_hooks_installed = False
+            self._ensure_sync_call_hooks()
+        if getattr(self, "_asic_hook_handles", None) is not None:
+            self._install_asic_upload_hooks()
 
     def _install_idle_wake_hook(self):
         """Fast IRQ wake: at the scheduler idle loop with no ready thread and a pending IRQ, deliver
@@ -873,7 +881,14 @@ class Dsmc2Camera:
         # multi-partition mount crawls and the NAND-FS flag (0x8) never sets. The timer tick stays
         # one-per-slice as before, so the cadence remains deterministic and lockstep with relinked
         # (``--addr-map``) images.
-        while done < max_instructions and not (reached and done >= min_drive):
+        cur_addr = self.fw(self.TX_THREAD_CURRENT_PTR)
+        exec_addr = self.fw(self.TX_THREAD_EXECUTE_PTR)
+        while done < max_instructions and not (
+            reached
+            and done >= min_drive
+            and self.bus.read_u32(cur_addr) != 0
+            and self.bus.read_u32(cur_addr) == self.bus.read_u32(exec_addr)
+        ):
             self._deliver_idle_irq()
             try:
                 self.cpu.run(self.cpu.pc, 0, count=slice_size)
@@ -1415,9 +1430,11 @@ class Dsmc2Camera:
             cam.bus.write_u32(exec_addr, cam._sync_call_tcb)
             cam.cpu.pc = cam.cpu.lr
 
-        self.add_pc_hook(self.fw(self.TX_SEMAPHORE_GET_INTERNAL), _on_sem_get)
-        self.add_pc_hook(self.fw(self.TX_THREAD_SLEEP_ENTRY), _on_sleep)
-        self.add_pc_hook(self.fw(self.TX_THREAD_SYSTEM_RETURN), _on_sys_return)
+        self._sync_call_hook_handles = [
+            self.add_pc_hook(self.fw(self.TX_SEMAPHORE_GET_INTERNAL), _on_sem_get),
+            self.add_pc_hook(self.fw(self.TX_THREAD_SLEEP_ENTRY), _on_sleep),
+            self.add_pc_hook(self.fw(self.TX_THREAD_SYSTEM_RETURN), _on_sys_return),
+        ]
         self._sync_call_hooks_installed = True
 
     def call_function(
@@ -2191,9 +2208,9 @@ class Dsmc2Camera:
                 cam._active_iob_upload_core = None
 
         self._asic_hook_handles = [
-            self.add_pc_hook(self.ISP_MEM_UPLOAD_ADDR, _on_isp_upload),
-            self.add_pc_hook(self.ISP_REG_WRITE_ADDR, _on_isp_reg_write),
-            self.add_pc_hook(self.IOB_LOAD_EMBEDDED_ADDR, _on_iob_load_entry),
-            self.add_pc_hook(self.IOB_WORD_WRITE_ADDR, _on_iob_word_write),
-            self.add_pc_hook(self.IOB_RESET_CTL_ADDR, _on_iob_reset_ctl),
+            self.add_pc_hook(self.fw(self.ISP_MEM_UPLOAD_ADDR), _on_isp_upload),
+            self.add_pc_hook(self.fw(self.ISP_REG_WRITE_ADDR), _on_isp_reg_write),
+            self.add_pc_hook(self.fw(self.IOB_LOAD_EMBEDDED_ADDR), _on_iob_load_entry),
+            self.add_pc_hook(self.fw(self.IOB_WORD_WRITE_ADDR), _on_iob_word_write),
+            self.add_pc_hook(self.fw(self.IOB_RESET_CTL_ADDR), _on_iob_reset_ctl),
         ]

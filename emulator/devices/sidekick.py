@@ -1,22 +1,38 @@
 """
-DSMC2 Sidekick MCU + Peripherals Core Model (Priority 3, Tip #2B).
+DSMC2 Sidekick MCU (``sidehd.1.bin``) + Downstream FlatUI RGB Display MCU (``flatui.1.bin``).
 
-Models the RED DSMC2 Sidekick side-handle controller as a self-contained MCU target with:
-  - Private 64 KB Flash (@0x08000000) and 16 KB SRAM (@0x20000000) memory space
-  - Rotary dial + navigation / user buttons (MENU, BACK, ENTER, ROTARY_CW/CCW, USER_A..D)
-  - 220x176 monochrome OLED status display framebuffer synchronized with camera parameters
-  - Deterministic RCP/telemetry frame queue between Sidekick and Brain
+Models the reverse-engineered two-MCU Side Handle hardware architecture:
+  1. **Sidekick MCU** (STM32F303, ``sidehd.1.bin``):
+     - Flash: 256 KB @ ``0x08000000``, app linked @ ``0x08020000`` (initial SP ``0x200048E0``,
+       Reset handler ``0x0802019D`` after the 22-byte RED container header)
+     - SRAM: 40 KB @ ``0x20000000``
+     - Peripherals: ``USART1`` (``0x40013800``, 230400 8N1 camera link),
+       ``USART2`` (``0x40004400``, FlatUI downstream relay), and
+       ``GPIOA`` (``0x48000000``, polled quadrature scroll wheel + key switches).
+     - **No on-chip display** (no SPI/I2C OLED controller on Sidekick).
+     - Camera wire protocol: ASCII ``#$SIDEHD:C|S:<cmd>:<args>:`` (``SMWHO``, ``SMVER``,
+       ``KEYCODE``, ``FUILCD``, ``FUIBRTAK``) — NOT RCP2.
+  2. **FlatUI Display MCU** (separate STM32F303, ``flatui.1.bin``):
+     - App linked @ ``0x08020000`` (initial SP ``0x20000400``, Reset handler ``0x0802019D``)
+     - Peripherals: GPIO (``0x48000000``) + SPI display interface driving a
+       **160x128 RGB OLED** (SSD1351/SEPS525-class registers; planar 2/3-bit -> gamma LUT -> RGB565).
+     - Receives ``#$FUI:C:FUILCD:...`` display frames over ``USART2`` from the Sidekick MCU
+       and answers with ``#$FUI:S:FUILCDAK:`` / ``#$FUI:S:FUIBRTAK:``.
+
+Note: Key/rotary injection also includes an optional behavioral host-side telemetry shortcut
+against ``cam.rcp.state`` when attached so UI changes can be exercised before full Cortex-M
+co-simulation of ``sidehd.1.bin`` / ``flatui.1.bin`` is enabled. The wire buffers
+(``tx_frames``, ``usart1_tx``, ``usart2_tx``) strictly emit ``#$SIDEHD`` / ``#$FUI`` ASCII frames.
 """
 
 import io
+import struct
 from collections import deque
 from typing import Any, Deque, Dict, List, Optional, Tuple
 from PIL import Image
 
-from emulator.rcp.wire import build_packet, CMD_SET
 
-
-# Compact 5x7 uppercase/digit bitmap font for legible 220x176 monochrome OLED rendering.
+# Compact 5x7 uppercase/digit bitmap font for legible 160x128 FlatUI RGB OLED rendering.
 _FONT_5X7: Dict[str, Tuple[int, ...]] = {
     " ": (0x00, 0x00, 0x00, 0x00, 0x00),
     "-": (0x08, 0x08, 0x08, 0x08, 0x08),
@@ -60,16 +76,159 @@ _FONT_5X7: Dict[str, Tuple[int, ...]] = {
 }
 
 
-class SidekickMcu:
-    """Self-contained RED Sidekick MCU core + 220x176 OLED + rotary/button peripherals."""
+def _rgb888_to_rgb565(r: int, g: int, b: int) -> int:
+    return ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | ((b & 0xF8) >> 3)
+
+
+class FlatUiDisplay:
+    """Downstream FlatUI STM32F303 display controller (``flatui.1.bin``) + 160x128 RGB OLED."""
 
     FLASH_BASE = 0x08000000
-    FLASH_SIZE = 64 * 1024
+    FLASH_SIZE = 256 * 1024
+    APP_FLASH_BASE = 0x08020000
+    APP_RESET_HANDLER = 0x0802019D
     SRAM_BASE = 0x20000000
-    SRAM_SIZE = 16 * 1024
+    SRAM_SIZE = 32 * 1024
+    INITIAL_SP = 0x20000400
 
-    OLED_WIDTH = 220
-    OLED_HEIGHT = 176
+    SPI1_BASE = 0x40013000
+    SPI2_BASE = 0x40003800
+    GPIOA_BASE = 0x48000000
+
+    OLED_WIDTH = 160
+    OLED_HEIGHT = 128
+    PANEL_CONTROLLER = "SSD1351/SEPS525-class RGB565"
+
+    def __init__(self):
+        self.name = "DSMC2_FLATUI"
+        self.mcu_arch = "ARM_CORTEX_M4_STM32F303"
+        self.brightness = 100
+        # 8-entry gamma LUT for planar 2/3-bit FlatUI glyphs -> RGB565 colors
+        self.gamma_lut: Tuple[Tuple[int, int, int], ...] = (
+            (0, 0, 0),
+            (40, 44, 52),
+            (92, 108, 128),
+            (180, 196, 210),
+            (255, 255, 255),
+            (0, 210, 235),
+            (240, 168, 36),
+            (235, 52, 52),
+        )
+        # SEPS525 / SSD1351-style controller register snapshot
+        self.panel_regs: Dict[int, int] = {
+            0x04: 0x00,  # OSC_CTL active
+            0x06: 0x00,  # DISP_ON
+            0x14: 0x01,  # RGB_IF / 16-bit 565
+            0x17: 0x00,  # X1_ADDR
+            0x18: self.OLED_WIDTH - 1,  # X2_ADDR
+            0x19: 0x00,  # Y1_ADDR
+            0x1A: self.OLED_HEIGHT - 1,  # Y2_ADDR
+        }
+        self.framebuffer_rgb565 = bytearray(self.OLED_WIDTH * self.OLED_HEIGHT * 2)
+        self.rgb_framebuffer = bytearray(self.OLED_WIDTH * self.OLED_HEIGHT * 3)
+        self.rx_frames: Deque[str] = deque(maxlen=64)
+        self.tx_frames: Deque[str] = deque(maxlen=64)
+
+    def _set_pixel_rgb(self, x: int, y: int, rgb: Tuple[int, int, int]) -> None:
+        if not (0 <= x < self.OLED_WIDTH and 0 <= y < self.OLED_HEIGHT):
+            return
+        idx = y * self.OLED_WIDTH + x
+        r, g, b = rgb
+        self.rgb_framebuffer[idx * 3 : idx * 3 + 3] = bytes((r, g, b))
+        struct.pack_into("<H", self.framebuffer_rgb565, idx * 2, _rgb888_to_rgb565(r, g, b))
+
+    def _draw_text(self, x: int, y: int, text: str, lut_idx: int = 4, scale: int = 1) -> None:
+        rgb = self.gamma_lut[lut_idx % len(self.gamma_lut)]
+        cursor_x = x
+        for ch in text.upper():
+            glyph = _FONT_5X7.get(ch, _FONT_5X7[" "])
+            for gx, col_bits in enumerate(glyph):
+                for gy in range(7):
+                    if (col_bits >> gy) & 1:
+                        for sy in range(scale):
+                            for sx in range(scale):
+                                self._set_pixel_rgb(cursor_x + gx * scale + sx, y + gy * scale + sy, rgb)
+            cursor_x += 6 * scale
+
+    def render_status(self, telemetry: Dict[str, Any], active_page: str) -> bytearray:
+        """Render camera telemetry into the 160x128 RGB565 + RGB888 FlatUI framebuffer."""
+        w, h = self.OLED_WIDTH, self.OLED_HEIGHT
+        self.framebuffer_rgb565[:] = b"\x00" * (w * h * 2)
+        self.rgb_framebuffer[:] = b"\x00" * (w * h * 3)
+
+        border_lut = 7 if telemetry.get("recording") else 2
+        border_rgb = self.gamma_lut[border_lut]
+        for x in range(w):
+            self._set_pixel_rgb(x, 0, border_rgb)
+            self._set_pixel_rgb(x, h - 1, border_rgb)
+        for y in range(h):
+            self._set_pixel_rgb(0, y, border_rgb)
+            self._set_pixel_rgb(w - 1, y, border_rgb)
+
+        rec_tag = "REC" if telemetry.get("recording") else "STBY"
+        self._draw_text(8, 8, f"{rec_tag} {active_page}", lut_idx=7 if telemetry.get("recording") else 5, scale=2)
+        self._draw_text(8, 34, f"FPS {telemetry.get('fps', '24.00')}", lut_idx=4, scale=2)
+        self._draw_text(8, 58, f"ISO {telemetry.get('iso', 800)}", lut_idx=6, scale=2)
+        self._draw_text(8, 82, f"WB {telemetry.get('kelvin', 5600)}K", lut_idx=5, scale=2)
+        self._draw_text(
+            8,
+            108,
+            f"BAT:{telemetry.get('battery_pct', 92)}% SSD:{telemetry.get('media_pct', 84)}%",
+            lut_idx=3,
+            scale=1,
+        )
+        return self.rgb_framebuffer
+
+    def handle_frame(self, frame: str, telemetry: Dict[str, Any], active_page: str) -> str:
+        """Process a downstream ``#$FUI:C:...`` display/brightness frame from Sidekick USART2."""
+        self.rx_frames.append(frame)
+        parts = frame.strip(":").split(":")
+        cmd = parts[2] if len(parts) > 2 else "FUILCD"
+        if cmd == "FUIBRT" and len(parts) > 3 and parts[3].isdigit():
+            self.brightness = max(0, min(100, int(parts[3])))
+            ack = "#$FUI:S:FUIBRTAK:"
+        elif cmd == "SMWHO":
+            ack = "#$FUI:S:SMWHO:fui:"
+        elif cmd == "SMVER":
+            ack = "#$FUI:S:SMVER:0:1:"
+        else:
+            self.render_status(telemetry, active_page)
+            ack = "#$FUI:S:FUILCDAK:"
+        self.tx_frames.append(ack)
+        return ack
+
+    def lit_pixels(self) -> int:
+        buf = self.framebuffer_rgb565
+        return sum(1 for i in range(0, len(buf), 2) if buf[i] != 0 or buf[i + 1] != 0)
+
+    def render_oled_png_bytes(self) -> bytes:
+        """Encode the 160x128 RGB OLED framebuffer as PNG bytes."""
+        img = Image.frombytes("RGB", (self.OLED_WIDTH, self.OLED_HEIGHT), bytes(self.rgb_framebuffer))
+        buf = io.BytesIO()
+        img.save(buf, format="PNG")
+        return buf.getvalue()
+
+
+class SidekickMcu:
+    """RE-grounded RED Sidekick STM32F303 MCU (``sidehd.1.bin``) + USART2 FlatUI display relay."""
+
+    FLASH_BASE = 0x08000000
+    FLASH_SIZE = 256 * 1024
+    APP_FLASH_BASE = 0x08020000
+    APP_RESET_HANDLER = 0x0802019D
+    SRAM_BASE = 0x20000000
+    SRAM_SIZE = 40 * 1024
+    INITIAL_SP = 0x200048E0
+
+    # Peripherals observed in sidehd.1.bin (no SPI/I2C display on Sidekick itself)
+    USART1_BASE = 0x40013800  # 230400 8N1 camera host link
+    USART2_BASE = 0x40004400  # FlatUI downstream link
+    GPIOA_BASE = 0x48000000   # Polled quadrature scroll wheel & key switches
+    UART_BAUD = 230400
+
+    # Preserved display geometry aliases pointing at the attached FlatUI panel
+    OLED_WIDTH = FlatUiDisplay.OLED_WIDTH
+    OLED_HEIGHT = FlatUiDisplay.OLED_HEIGHT
 
     BUTTONS = (
         "MENU",
@@ -82,28 +241,48 @@ class SidekickMcu:
         "USER_C",
         "USER_D",
     )
+    KEYCODES: Dict[str, int] = {
+        "MENU": 0x01,
+        "BACK": 0x02,
+        "ENTER": 0x03,
+        "ROTARY_CW": 0x10,
+        "ROTARY_CCW": 0x11,
+        "USER_A": 0x20,
+        "USER_B": 0x21,
+        "USER_C": 0x22,
+        "USER_D": 0x23,
+    }
+    _QUADRATURE_GRAY = (0b00, 0b01, 0b11, 0b10)
     MENU_PAGES = ("MAIN", "ISO", "SHUTTER", "KELVIN")
     ISO_STEPS = (250, 320, 400, 500, 640, 800, 1000, 1280, 1600, 2000, 2500, 3200)
 
     def __init__(self):
         self.name = "DSMC2_SIDEKICK"
-        self.mcu_arch = "ARM_CORTEX_M4"
+        self.mcu_arch = "ARM_CORTEX_M4_STM32F303"
         self.flash = bytearray(self.FLASH_SIZE)
         self.sram = bytearray(self.SRAM_SIZE)
-        # Seed Cortex-M vector table SP and Reset_Handler at flash[0..8]
-        self.flash[0:4] = (self.SRAM_BASE + self.SRAM_SIZE).to_bytes(4, "little")
-        self.flash[4:8] = (self.FLASH_BASE + 0x41).to_bytes(4, "little")
-        self.pc = self.FLASH_BASE + 0x40
+        # Seed STM32F303 app vector table at 0x08020000 matching sidehd.1.bin
+        app_off = self.APP_FLASH_BASE - self.FLASH_BASE
+        struct.pack_into("<II", self.flash, app_off, self.INITIAL_SP, self.APP_RESET_HANDLER)
+        self.pc = self.APP_RESET_HANDLER & ~1
         self.cycles = 0
         self.connected = True
         self.state = "RUNNING"
 
-        self.framebuffer = bytearray(self.OLED_WIDTH * self.OLED_HEIGHT)
+        self.gpioa_idr = 0x0000
+        self._quad_idx = 0
         self.button_history: List[str] = []
-        self.tx_frames: Deque[str] = deque(maxlen=64)
-        self.rx_frames: Deque[str] = deque(maxlen=64)
-        self.last_rcp2_packet: Optional[str] = None
+        self.usart1_tx: Deque[str] = deque(maxlen=64)
+        self.usart1_rx: Deque[str] = deque(maxlen=64)
+        self.usart2_tx: Deque[str] = deque(maxlen=64)
+        # Keep tx_frames/rx_frames aliases for callers inspecting serial traffic
+        self.tx_frames = self.usart1_tx
+        self.rx_frames = self.usart1_rx
+        self.last_sidehd_frame: Optional[str] = None
         self._camera = None
+
+        self.flatui = FlatUiDisplay()
+        self.framebuffer = self.flatui.rgb_framebuffer
 
         self.menu_page_idx = 0
         self.telemetry: Dict[str, Any] = {
@@ -115,37 +294,82 @@ class SidekickMcu:
             "media_pct": 84,
             "recording": False,
         }
-        self.render_oled_status()
+        self.flatui.render_status(self.telemetry, self.active_page)
 
     @property
     def active_page(self) -> str:
         return self.MENU_PAGES[self.menu_page_idx % len(self.MENU_PAGES)]
 
-    def step(self, cycles: int = 100):
+    def step(self, cycles: int = 100) -> None:
         """Advance Sidekick MCU execution cycles."""
         self.cycles += max(1, int(cycles))
 
     def attach_camera(self, cam) -> None:
-        """Bind Sidekick serial/telemetry link to ``Dsmc2Camera`` and sync initial OLED state."""
+        """Bind Sidekick behavioral host telemetry sync to ``Dsmc2Camera``."""
         self._camera = cam
         self.sync_from_camera(cam)
 
+    def handle_camera_frame(self, frame: str) -> str:
+        """Handle an incoming ASCII ``#$SIDEHD:C:<cmd>:<args>:`` frame on USART1."""
+        self.usart1_rx.append(frame)
+        parts = frame.strip(":").split(":")
+        cmd = parts[2] if len(parts) > 2 else ""
+        if cmd == "SMWHO":
+            resp = "#$SIDEHD:S:SMWHO:SIDEHD:"
+        elif cmd == "SMVER":
+            resp = "#$SIDEHD:S:SMVER:1:0:"
+        elif cmd.startswith("FUILCD") or cmd.startswith("FUIBRT"):
+            fui_frame = frame.replace("#$SIDEHD:", "#$FUI:", 1)
+            self.usart2_tx.append(fui_frame)
+            resp = self.flatui.handle_frame(fui_frame, self.telemetry, self.active_page)
+        else:
+            resp = f"#$SIDEHD:S:{cmd or 'ERR'}:OK:"
+        self.usart1_tx.append(resp)
+        self.last_sidehd_frame = resp
+        return resp
+
+    def _emit_flatui_refresh(self) -> str:
+        """Relay a ``#$FUI:C:FUILCD:...`` frame over USART2 to the downstream FlatUI MCU."""
+        fui_frame = (
+            f"#$FUI:C:FUILCD:{self.active_page}:"
+            f"{self.telemetry['iso']}:{self.telemetry['kelvin']}:"
+        )
+        self.usart2_tx.append(fui_frame)
+        return self.flatui.handle_frame(fui_frame, self.telemetry, self.active_page)
+
     def press_button(self, button: str) -> Dict[str, Any]:
-        """Inject a Sidekick physical button or rotary detent event."""
+        """Inject a Sidekick button/rotary event (emits ``#$SIDEHD:S:KEYCODE:`` + relays FlatUI)."""
         btn = button.strip().upper()
         if btn not in self.BUTTONS:
             raise ValueError(f"Unknown Sidekick button: {button}")
         self.button_history.append(btn)
         self.step(250)
 
-        cmd_emitted: Optional[str] = None
-        rcp2_param: Optional[Tuple[str, str]] = None
+        keycode = self.KEYCODES[btn]
+        if btn == "ROTARY_CW":
+            self._quad_idx = (self._quad_idx + 1) & 3
+        elif btn == "ROTARY_CCW":
+            self._quad_idx = (self._quad_idx - 1) & 3
+        self.gpioa_idr = (self._QUADRATURE_GRAY[self._quad_idx] & 0x3) | ((keycode & 0x3F) << 2)
+
+        # Emitted hardware wire frame on USART1 (230400 8N1)
+        wire_frame = f"#$SIDEHD:S:KEYCODE:{keycode}:"
+        self.last_sidehd_frame = wire_frame
+        self.usart1_tx.append(wire_frame)
+
+        if self._camera is not None:
+            uarts = getattr(self._camera, "uarts", None)
+            if isinstance(uarts, dict) and 3 in uarts:
+                uarts[3].write_rx((wire_frame + "\n").encode("ascii"))
+
+        # Behavioral host-side UI/telemetry shortcut (keeps Web Studio interactive prior to STM32 co-sim)
+        cmd_action: Optional[str] = None
         if btn == "MENU":
             self.menu_page_idx = (self.menu_page_idx + 1) % len(self.MENU_PAGES)
-            cmd_emitted = f"PAGE:{self.active_page}"
+            cmd_action = f"PAGE:{self.active_page}"
         elif btn == "BACK":
             self.menu_page_idx = 0
-            cmd_emitted = "PAGE:MAIN"
+            cmd_action = "PAGE:MAIN"
         elif btn in ("ROTARY_CW", "ROTARY_CCW"):
             delta = 1 if btn == "ROTARY_CW" else -1
             page = self.active_page
@@ -157,48 +381,32 @@ class SidekickMcu:
                 )
                 new_idx = max(0, min(len(self.ISO_STEPS) - 1, idx + delta))
                 self.telemetry["iso"] = self.ISO_STEPS[new_idx]
-                cmd_emitted = f"$S:ISO:{self.telemetry['iso']}"
-                rcp2_param = ("ISO", str(self.telemetry["iso"]))
+                cmd_action = f"ISO:{self.telemetry['iso']}"
+                if self._camera is not None and getattr(self._camera, "rcp", None) is not None:
+                    self._camera.rcp.state["iso"] = str(self.telemetry["iso"])
             elif page == "KELVIN":
                 self.telemetry["kelvin"] = max(
                     1700, min(10000, int(self.telemetry["kelvin"]) + delta * 100)
                 )
-                cmd_emitted = f"$S:COLTEMP:{self.telemetry['kelvin']}"
-                rcp2_param = ("COLTEMP", str(self.telemetry["kelvin"]))
+                cmd_action = f"COLTEMP:{self.telemetry['kelvin']}"
+                if self._camera is not None and getattr(self._camera, "rcp", None) is not None:
+                    self._camera.rcp.state["color_temperature"] = str(self.telemetry["kelvin"])
         elif btn == "ENTER":
-            cmd_emitted = f"CONFIRM:{self.active_page}"
+            cmd_action = f"CONFIRM:{self.active_page}"
         else:
-            cmd_emitted = f"KEY:{btn}"
+            cmd_action = f"KEY:{btn}"
 
-        if rcp2_param is not None:
-            pname, pval = rcp2_param
-            pkt_bytes = build_packet(CMD_SET, pname, [pval], source="SK")
-            pkt_str = pkt_bytes.decode("ascii").strip()
-            self.last_rcp2_packet = pkt_str
-            self.tx_frames.append(pkt_str)
-            if self._camera is not None:
-                uarts = getattr(self._camera, "uarts", None)
-                if isinstance(uarts, dict) and 3 in uarts:
-                    uarts[3].write_rx(pkt_bytes)
-                rcp = getattr(self._camera, "rcp", None)
-                if rcp is not None:
-                    resp = rcp.process_command(pkt_str)
-                    if resp:
-                        self.rx_frames.append(resp)
-                    self.sync_from_camera(self._camera)
-        elif cmd_emitted:
-            self.tx_frames.append(cmd_emitted)
-
-        self.render_oled_status()
+        self._emit_flatui_refresh()
         return {
             "button": btn,
+            "keycode": keycode,
             "active_page": self.active_page,
-            "cmd": cmd_emitted,
-            "rcp2_packet": self.last_rcp2_packet if rcp2_param else None,
+            "cmd": cmd_action,
+            "sidehd_frame": wire_frame,
         }
 
     def sync_from_camera(self, cam) -> None:
-        """Pull camera UI / RCP state into Sidekick telemetry and refresh OLED."""
+        """Behavioral host-side telemetry pull from ``cam.rcp.state`` into USART2 FlatUI panel."""
         rcp = getattr(cam, "rcp", None)
         state = getattr(rcp, "state", None) if rcp is not None else None
         if isinstance(state, dict):
@@ -210,73 +418,38 @@ class SidekickMcu:
                 self.telemetry["kelvin"] = int(state["color_temperature"])
             if "record_state" in state:
                 self.telemetry["recording"] = str(state["record_state"]) != "0"
-        self.render_oled_status()
-
-    def _draw_text(self, x: int, y: int, text: str, fg: int = 0xFF, scale: int = 2):
-        cursor_x = x
-        for ch in text.upper():
-            glyph = _FONT_5X7.get(ch, _FONT_5X7[" "])
-            for gx, col_bits in enumerate(glyph):
-                for gy in range(7):
-                    if (col_bits >> gy) & 1:
-                        for sy in range(scale):
-                            py = y + gy * scale + sy
-                            if not (0 <= py < self.OLED_HEIGHT):
-                                continue
-                            row_off = py * self.OLED_WIDTH
-                            for sx in range(scale):
-                                px = cursor_x + gx * scale + sx
-                                if 0 <= px < self.OLED_WIDTH:
-                                    self.framebuffer[row_off + px] = fg
-            cursor_x += 6 * scale
+        self.flatui.render_status(self.telemetry, self.active_page)
 
     def render_oled_status(self) -> bytearray:
-        """Render camera telemetry into the 220x176 8-bit monochrome OLED framebuffer."""
-        w, h = self.OLED_WIDTH, self.OLED_HEIGHT
-        self.framebuffer[:] = b"\x00" * (w * h)
-        # 1px top/bottom/side frame border
-        for x in range(w):
-            self.framebuffer[x] = 0x80
-            self.framebuffer[(h - 1) * w + x] = 0x80
-        for y in range(h):
-            self.framebuffer[y * w] = 0x80
-            self.framebuffer[y * w + (w - 1)] = 0x80
-
-        rec_tag = "REC" if self.telemetry["recording"] else "STBY"
-        self._draw_text(10, 12, f"{rec_tag}  {self.active_page}", fg=0xFF, scale=2)
-        self._draw_text(10, 44, f"FPS {self.telemetry['fps']}", fg=0xE0, scale=2)
-        self._draw_text(10, 74, f"ISO {self.telemetry['iso']}", fg=0xFF, scale=2)
-        self._draw_text(10, 104, f"WB  {self.telemetry['kelvin']}K", fg=0xE0, scale=2)
-        self._draw_text(
-            10,
-            138,
-            f"BAT:{self.telemetry['battery_pct']}% SSD:{self.telemetry['media_pct']}%",
-            fg=0xC0,
-            scale=1,
-        )
-        return self.framebuffer
+        """Render camera telemetry via the downstream FlatUI 160x128 RGB OLED controller."""
+        return self.flatui.render_status(self.telemetry, self.active_page)
 
     def render_oled_png_bytes(self) -> bytes:
-        """Encode the 220x176 monochrome OLED framebuffer as PNG bytes."""
-        img = Image.frombytes("L", (self.OLED_WIDTH, self.OLED_HEIGHT), bytes(self.framebuffer))
-        buf = io.BytesIO()
-        img.save(buf, format="PNG")
-        return buf.getvalue()
+        """Encode the downstream FlatUI 160x128 RGB OLED framebuffer as PNG bytes."""
+        return self.flatui.render_oled_png_bytes()
 
     def get_status(self) -> Dict[str, Any]:
-        lit_pixels = sum(1 for px in self.framebuffer if px > 0)
         return {
             "name": self.name,
             "arch": self.mcu_arch,
             "state": self.state,
             "connected": self.connected,
             "cycles": self.cycles,
+            "flash_size": self.FLASH_SIZE,
+            "sram_size": self.SRAM_SIZE,
+            "app_flash_base": f"0x{self.APP_FLASH_BASE:08X}",
+            "initial_sp": f"0x{self.INITIAL_SP:08X}",
+            "protocol": f"#$SIDEHD ASCII ({self.UART_BAUD} 8N1)",
+            "peripherals": ["USART1", "USART2", "GPIOA"],
             "active_page": self.active_page,
-            "oled_resolution": f"{self.OLED_WIDTH}x{self.OLED_HEIGHT}",
-            "oled_lit_pixels": lit_pixels,
+            "oled_resolution": f"{self.flatui.OLED_WIDTH}x{self.flatui.OLED_HEIGHT}",
+            "oled_controller": f"FlatUI {self.flatui.PANEL_CONTROLLER} (via USART2)",
+            "oled_lit_pixels": self.flatui.lit_pixels(),
+            "gpioa_idr": self.gpioa_idr,
             "button_count": len(self.button_history),
-            "last_cmd": self.tx_frames[-1] if self.tx_frames else None,
-            "last_rcp2_packet": self.last_rcp2_packet,
-            "rx_count": len(self.rx_frames),
+            "last_cmd": self.usart1_tx[-1] if self.usart1_tx else None,
+            "last_sidehd_frame": self.last_sidehd_frame,
+            "usart2_count": len(self.usart2_tx),
+            "rx_count": len(self.usart1_rx),
             "telemetry": dict(self.telemetry),
         }

@@ -367,37 +367,40 @@ def build_default_preset_db_blob(overrides: Optional[Dict[str, Any]] = None) -> 
 def build_default_xtensa_blobs() -> Dict[str, Dict[str, bytes]]:
     """Build compact executable Xtensa IRAM/DRAM binary images for ``/image2/{isp,iob0,iob1}``.
 
-    Produces valid 64-byte payloads whose DRAM descriptor table (words 3/4/7 matching the
-    shipped binaries) points ``release_reset()`` to a real 16-byte Xtensa LX routine at
-    ``IRAM + 0x10`` (``ENTRY a1, 32; L32R a2, 0x3FFE8000; MOVI.N a3, 1; S32I.N a3, a2, 0;
-    MOVI.N a2, 0; RETW.N``) that writes a ready status word to C2C doorbell ``0x3FFE8000``.
+    Places a real 20-byte Xtensa LX reset-vector routine at each core's hardware reset vector
+    (``0x40001000`` / ``+0x1000`` for ISP; ``0x40000400`` / ``+0x0400`` for IOB0/IOB1) with the
+    doorbell literal ``0x3FFE8000`` stored at ``reset_off - 4``:
+      ``J +4; .byte 0; ENTRY a1, 32; L32R a2, [reset-4]; MOVI.N a3, 1; S32I.N a3, a2, 0;``
+      ``MOVI.N a2, 0; RETW.N``
+    that writes ready word ``1`` to C2C doorbell ``0x3FFE8000``.
     """
-    # Little-endian Xtensa LX sequence placed at IRAM+0x10 (PC = 0x40000010):
-    #   +0x10: 36 41 00   ENTRY  a1, 32
-    #   +0x13: 21 FE FF   L32R   a2, [0x4000000C]   ; literal 0x3FFE8000 (-2 words from 0x40000014)
-    #   +0x16: 0C 13      MOVI.N a3, 1              ; a3 = 1
-    #   +0x18: 39 02      S32I.N a3, a2, 0          ; *(0x3FFE8000) = 1
-    #   +0x1A: 0C 02      MOVI.N a2, 0              ; a2 = 0
-    #   +0x1C: 1D F0      RETW.N                    ; windowed return
-    _XTENSA_ENTRY_ROUTINE = bytes.fromhex("36410021feff0c1339020c021df0")
+    # Little-endian Xtensa LX sequence placed at reset_off:
+    #   +0x00: 06 00 00   J      +4                 ; jump over alignment pad byte
+    #   +0x03: 00         pad
+    #   +0x04: 36 41 00   ENTRY  a1, 32
+    #   +0x07: 21 fd ff   L32R   a2, [reset_vec-4]  ; 0x3FFE8000 (-3 words from (pc+3)&~3)
+    #   +0x0A: 0c 13      MOVI.N a3, 1
+    #   +0x0C: 39 02      S32I.N a3, a2, 0
+    #   +0x0E: 0c 02      MOVI.N a2, 0
+    #   +0x10: 1d f0      RETW.N
+    _XTENSA_RESET_ROUTINE = bytes.fromhex("0600000036410021fdff0c1339020c021df0")
 
-    def _make_pair(prefix: bytes) -> Dict[str, bytes]:
+    def _make_pair(prefix: bytes, reset_off: int) -> Dict[str, bytes]:
         dram = bytearray(64)
         dram[:12] = prefix[:12].ljust(12, b"\x00")
-        struct.pack_into("<I", dram, 12, 0x40000010)  # dram[3]: IRAM entry address
         struct.pack_into("<I", dram, 16, 0x00040020)  # dram[4]: initial PS (WOE=1, UM=1)
         struct.pack_into("<I", dram, 28, 0x3FFE8000)  # dram[7]: C2C doorbell MMIO base
 
-        iram = bytearray(64)
+        iram = bytearray(reset_off + len(_XTENSA_RESET_ROUTINE) + 4)
         iram[:12] = prefix.replace(b"DRAM", b"IRAM")[:12].ljust(12, b"\x00")
-        struct.pack_into("<I", iram, 12, 0x3FFE8000)  # +0x0C: literal pool constant for L32R
-        iram[16 : 16 + len(_XTENSA_ENTRY_ROUTINE)] = _XTENSA_ENTRY_ROUTINE
+        struct.pack_into("<I", iram, reset_off - 4, 0x3FFE8000)
+        iram[reset_off : reset_off + len(_XTENSA_RESET_ROUTINE)] = _XTENSA_RESET_ROUTINE
         return {"dram.bin": bytes(dram), "iram.bin": bytes(iram)}
 
     return {
-        "isp": _make_pair(b"ISP_DRAM_741"),
-        "iob0": _make_pair(b"IOB0_DRAM_74"),
-        "iob1": _make_pair(b"IOB1_DRAM_74"),
+        "isp": _make_pair(b"ISP_DRAM_741", 0x1000),
+        "iob0": _make_pair(b"IOB0_DRAM_74", 0x0400),
+        "iob1": _make_pair(b"IOB1_DRAM_74", 0x0400),
     }
 
 

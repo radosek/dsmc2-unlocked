@@ -142,9 +142,9 @@ The `SystemBus` models the physical address space of the Texas Instruments DM372
   - `Si5346ClockSynth`, `Dac7578SensorDac`, `FocalTechTouch`: I2C clock/DAC/secondary-touch devices on I2C2/I2C3.
 
 ### 3.12 Trace Probe, ASIC Upload Observability & Sidekick MCU
-- `TraceProbe` (`emulator/core/trace_probe.py`): Attaches zero-overhead per-address `UC_HOOK_CODE` milestone and IRQ probes onto `Dsmc2Camera` and exports `HwPatchDescriptor` records (displaced 32-bit ARM instruction + 6-word ARM trampoline) for physical hardware deployment.
-- **ASIC Xtensa Upload Hooks** (`Dsmc2Camera._install_asic_upload_hooks`): Observes the real firmware's `isp_load_from_embedded` (`@0x80664D18`) and `iob_load_from_embedded` (`@0x80664ECC`) uploads from `/image2` into `XtensaCore` (`isp1`, `isp2`, `iob0`, `iob1`) IRAM (`0x40000000` / `0x4FFF0000`) and DRAM (`0x3FFE0000` / `0x4FFE0000`), and detects reset release.
-- `SidekickMcu` (`emulator/devices/sidekick.py`): Models the DSMC2 Sidekick controller with private 64 KB Flash / 16 KB SRAM, rotary and navigation buttons, and a 220 × 176 monochrome OLED status display synced to `cam.rcp.state`.
+- `TraceProbe` (`emulator/core/trace_probe.py`): Attaches zero-overhead per-address `UC_HOOK_CODE` milestone and IRQ probes onto `Dsmc2Camera` (translated through `cam.fw()`) and exports `HwPatchDescriptor` records (displaced 32-bit ARM instruction + 6-word ARM trampoline) for physical hardware deployment.
+- **ASIC Xtensa Upload Hooks** (`Dsmc2Camera._install_asic_upload_hooks`): Observes the real firmware's `isp_load_from_embedded` (`@0x80664D18`) and `iob_load_from_embedded` (`@0x80664ECC`) uploads from `/image2` into `XtensaCore` (`isp1`, `isp2`, `iob0`, `iob1`) IRAM (`0x40000000` / `0x4FFF0000`) and DRAM (`0x3FFE0000` / `0x4FFE0000`), and releases each core at its hardware reset vector (`0x40001000` ISP, `0x40000400` IOB0/IOB1).
+- `SidekickMcu` & `FlatUiDisplay` (`emulator/devices/sidekick.py`): Models the RE'd STM32F303 Sidekick controller (`sidehd.1.bin`, 256 KB Flash, 40 KB SRAM, app @ `0x08020000`, SP `0x200048E0`, `USART1`/`USART2`/`GPIOA`, `#$SIDEHD` 230400 8N1 ASCII protocol, no on-chip display) relaying `#$FUI:C:FUILCD:` updates over `USART2` to `FlatUiDisplay` (`flatui.1.bin`, 160 × 128 RGB SSD1351/SEPS525-class OLED), with behavioral host telemetry sync to `cam.rcp.state`.
 
 ### 3.8 `OmapGpmc` (`emulator/devices/gpmc.py`)
 - Models the General-Purpose Memory Controller at `0x6E000000`.
