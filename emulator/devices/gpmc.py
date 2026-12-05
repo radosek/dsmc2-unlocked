@@ -5,8 +5,62 @@ Interfaces external NAND flash and parallel FPGA registers on the RED DSMC2 plat
 """
 
 from typing import Dict, Any, Optional
-from collections import deque
 from emulator.core.bus import Device
+
+
+class NandByteQueue:
+    """Byte FIFO for the NAND data/feature port.
+
+    The firmware moves one byte per GPMC data-register access, so a ``deque`` of ints costs a
+    Python call (and an int allocation) per byte in both directions -- ~4.7M calls per 100M
+    instructions during the YAFFS mount. A bytearray plus a read cursor makes the hot paths
+    (``take``) slice in C, and compaction keeps the buffer from growing without bound.
+    """
+
+    __slots__ = ("_buf", "_pos")
+
+    COMPACT_AT = 0x8000
+
+    def __init__(self):
+        self._buf = bytearray()
+        self._pos = 0
+
+    def __len__(self) -> int:
+        return len(self._buf) - self._pos
+
+    def __bool__(self) -> bool:
+        return len(self._buf) > self._pos
+
+    def clear(self):
+        self._buf.clear()
+        self._pos = 0
+
+    def append(self, value: int):
+        self._buf.append(value & 0xFF)
+
+    def extend(self, values):
+        self._buf.extend(values)
+
+    def _compact(self):
+        if self._pos > self.COMPACT_AT and self._pos * 2 >= len(self._buf):
+            del self._buf[: self._pos]
+            self._pos = 0
+
+    def popleft(self) -> int:
+        if self._pos >= len(self._buf):
+            raise IndexError("pop from an empty NAND queue")
+        value = self._buf[self._pos]
+        self._pos += 1
+        self._compact()
+        return value
+
+    def take(self, count: int) -> bytes:
+        """Pop up to ``count`` bytes (fewer when the queue is short)."""
+        end = min(self._pos + count, len(self._buf))
+        out = bytes(self._buf[self._pos:end])
+        self._pos = end
+        self._compact()
+        return out
 
 
 class OmapGpmc(Device):
@@ -77,7 +131,7 @@ class OmapGpmc(Device):
         # NAND Flash transaction state
         self.nand_cmd = 0x00
         self.nand_addr = 0x00
-        self.nand_buffer: deque = deque()
+        self.nand_buffer = NandByteQueue()
         # ONFI/Micron feature registers (indexed by feature address). Feature 0x01 = timing mode.
         # Feature 0x90 = Micron on-die ECC enable/status: byte0 bit3 (0x08) = ECC enabled. The
         # firmware's _nand_set_internal_ecc (@0x8067b984) issues SET FEATURES(0x90)=[8,..] then
@@ -159,7 +213,7 @@ class OmapGpmc(Device):
         if frame is None:
             # Unwritten/erased page reads all-0xFF (YAFFS2 sees an empty chunk).
             tail = self.PAGE_FRAME - (self._active_col % self.PAGE_FRAME)
-            self.nand_buffer.extend([0xFF] * tail)
+            self.nand_buffer.extend(b"\xFF" * tail)
         else:
             self.nand_buffer.extend(frame[self._active_col :])
 
@@ -172,12 +226,9 @@ class OmapGpmc(Device):
         at the active page/column, so this returns exactly those page/OOB bytes; a short/empty FIFO
         (unwritten page) is padded with 0xFF, matching an erased chip.
         """
-        out = bytearray()
-        for _ in range(nbytes):
-            if self.nand_buffer:
-                out.append(self.nand_buffer.popleft())
-            else:
-                out.append(0xFF)
+        out = self.nand_buffer.take(nbytes)
+        if len(out) < nbytes:
+            out += b"\xFF" * (nbytes - len(out))
         # The prefetch engine services one armed transfer then stops (CONTROL start bit self-clears
         # when the programmed count is exhausted). Clear it so a later non-NAND sDMA transfer is not
         # misrouted to the (now empty) NAND FIFO -- leaving it armed starved FileX/media DMA of its
@@ -213,16 +264,11 @@ class OmapGpmc(Device):
             # so the status lives in the low byte regardless of access width.
             if self.nand_cmd == 0x70:
                 return 0xE0  # Ready(b6)=1, !WP(b7)=1, Pass(b0)=0 — last op succeeded (on-die ECC OK)
-            val = 0
-            for i in range(size):
-                if self.nand_buffer:
-                    b = self.nand_buffer.popleft()
-                elif self.nand_cmd in (0x00, 0x30, 0x23, 0x05, 0xE0):
-                    b = 0xFF # Blank unprogrammed NAND flash reads 0xFF
-                else:
-                    b = 0x00
-                val |= (b << (i * 8))
-            return val
+            data = self.nand_buffer.take(size)
+            if len(data) < size:
+                fill = 0xFF if self.nand_cmd in (0x00, 0x30, 0x23, 0x05, 0xE0) else 0x00
+                data += bytes((fill,)) * (size - len(data))
+            return int.from_bytes(data, "little")
         elif offset == self.REG_PREFETCH_CONFIG1:
             return self.prefetch_config1
         elif offset == self.REG_PREFETCH_CONFIG2:

@@ -109,7 +109,12 @@ source of truth.
    Fan 0x800, XAUI 0x200000, Mailbox 0x1000000) set, reaching `0xC3300FFF` and populating `hw_cap`
    (@0x815811F4) to `0x00041182`. `boot_to_run_application` (`test_run_application.py`) further
    crosses the SATA/Media storage barrier (`0x0C000000`) + IOB/ISP download (`0x1000`) via the
-   SATA3 shadow block to `0xCF301FFF`.
+   SATA3 shadow block, then the Monitor Pipeline / HDMI / HDSDI children (`0xE000`): each issues
+   the IOB black-frame command (`xsys_iob_cmd_tx` 0x26 -> `iob_mon_init_black_frame` @0x807B45FC)
+   and is acked through the IOB command-response word `0x800B0018`/`0x800B001C` (done bit `0x20000`,
+   read-to-clear pulse served by `IobXauiAhbDevice`/`IobXauiWindow`, independent of the status-page
+   toggle), reaching `0xCF30FFFF` with the DSP (`0x40000`) + Audio (`0x80000`) children as the next
+   blocker.
 
    **Milestone 2 (`0xCF3CF7FF` full driver cascade → `run_application` / `Camera State Manager`) — CLEARED** (verified by `boot_to_application` / `test_ui_bringup.py`):
    with toggling IOB AHB status (`iob_status_handshake_enabled=True` on `0x1C0B0000..0x1C0B0FFF`, `+0xB0020=0x4`), `EdidEeprom(0x50)` on `I2C2` and `I2C3`, `OmapMailbox` (`0x48094000`) + `OmapIva2Mmu` (`0x5D000000`) + `IVA2_MEM` (`0x5C000000`), and multi-chunk (>64B) Master TX in `OmapI2c`, `Driver thread` completes SATA (`0x4000000`), Media (`0x8000000`), IOB/ISP Binary Download (`0x1000`), Monitor Pipeline (`0x2000`), HDMI (`0x4000`), HDSDI (`0x8000`), Monitor Splash Screen, DSP (`0x40000`), Contiguous Media Space (`0x10000000`), Audio (`0x80000`), and Cal Load (`0x800000`) -> `0xDFBCFFFF`, then puts `0x81E53618` (@`0x8066D3C8`) so `Starter Thread` enters `run_application` (@`0x80008CB4`), creates `APP_SEMAPHORE` (@`0x814C6D1C`), and spawns `Camera State Manager`.

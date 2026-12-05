@@ -135,9 +135,14 @@ class ScreenCompositor:
 
         return img
 
-    def get_jpeg_bytes(self, quality: int = 85) -> bytes:
-        """Render current frame to JPEG byte buffer."""
-        img = self.compose_frame()
+    @staticmethod
+    def encode_jpeg(img: Image.Image, quality: int = 85) -> bytes:
+        """JPEG-encode an already-composed frame.
+
+        Separate from ``compose_frame`` on purpose: composing touches camera state and must hold
+        ``WebStudio.lock``, while encoding is ~9 ms of pure CPU on an independent image and must
+        NOT hold it (it would stall the CPU worker for ~20 % of wall time at 25 fps).
+        """
         if img.mode != "RGB":
             img = img.convert("RGB")
         buf = io.BytesIO()
@@ -219,11 +224,8 @@ class ScreenCompositor:
         return img
 
     def get_hdmi_jpeg_bytes(self, quality: int = 85, mode: Optional[str] = None) -> bytes:
-        """Render HDMI output frame to JPEG byte buffer."""
-        img = self.compose_hdmi_frame(mode)
-        buf = io.BytesIO()
-        img.save(buf, format="JPEG", quality=quality)
-        return buf.getvalue()
+        """Render HDMI output frame to JPEG byte buffer (compose + encode; caller holds the lock)."""
+        return self.encode_jpeg(self.compose_hdmi_frame(mode), quality)
 
     def _render_standby_screen(self) -> Image.Image:
         img = Image.new("RGB", (self.NATIVE_WIDTH, self.NATIVE_HEIGHT), (6, 6, 6))
@@ -531,6 +533,17 @@ class WebStudio:
     def get_hdmi_jpeg_bytes(self, quality: int = 85, mode: Optional[str] = None) -> bytes:
         return self.compositor.get_hdmi_jpeg_bytes(quality=quality, mode=mode)
 
+    def render_lcd_jpeg(self, quality: int = 85) -> bytes:
+        """Compose under the lock, encode outside it (see ``ScreenCompositor.encode_jpeg``)."""
+        with self.lock:
+            img = self.compositor.compose_frame()
+        return self.compositor.encode_jpeg(img, quality)
+
+    def render_hdmi_jpeg(self, quality: int = 85, mode: Optional[str] = None) -> bytes:
+        with self.lock:
+            img = self.compositor.compose_hdmi_frame(mode)
+        return self.compositor.encode_jpeg(img, quality)
+
     def stop(self):
         self.running = False
         if self.http_server:
@@ -592,10 +605,9 @@ def create_handler(studio: WebStudio):
                     current = studio.camera.env.get("CAMERA_TYPE", "0x16")
                     self._send_json({"status": "ok", "current": current, "models": models})
             elif path == "/api/video/hdmi":
-                with studio.lock:
-                    q = urllib.parse.parse_qs(parsed.query)
-                    mode = q.get("mode", [None])[0]
-                    jpeg_bytes = studio.get_hdmi_jpeg_bytes(mode=mode)
+                q = urllib.parse.parse_qs(parsed.query)
+                mode = q.get("mode", [None])[0]
+                jpeg_bytes = studio.render_hdmi_jpeg(mode=mode)
                 self.send_response(200)
                 self.send_header("Content-Type", "image/jpeg")
                 self.send_header("Content-Length", str(len(jpeg_bytes)))
@@ -1026,8 +1038,7 @@ def create_handler(studio: WebStudio):
             self.wfile.write(data)
 
         def _serve_single_frame(self):
-            with studio.lock:
-                jpeg_data = studio.compositor.get_jpeg_bytes()
+            jpeg_data = studio.render_lcd_jpeg()
             self.send_response(200)
             self.send_header("Content-Type", "image/jpeg")
             self.send_header("Content-Length", str(len(jpeg_data)))
@@ -1045,8 +1056,7 @@ def create_handler(studio: WebStudio):
 
             try:
                 while studio.running:
-                    with studio.lock:
-                        frame_bytes = studio.compositor.get_jpeg_bytes(quality=80)
+                    frame_bytes = studio.render_lcd_jpeg(quality=80)
                     self.wfile.write(b"----frame\r\n")
                     self.wfile.write(b"Content-Type: image/jpeg\r\n")
                     self.wfile.write(f"Content-Length: {len(frame_bytes)}\r\n\r\n".encode("ascii"))

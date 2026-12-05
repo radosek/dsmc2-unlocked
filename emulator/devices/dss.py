@@ -73,7 +73,9 @@ class OmapDss(Device):
         for fb_addr in (self.FB_PIPELINE_LCD_PRIMARY, self.framebuffer_address):
             try:
                 buf = self.bus.read_mem(fb_addr, size)
-                if any(buf):
+                # A 1024x576x4 buffer is 2.3 MB; `any(buf)` walks every byte in Python (~10 ms on a
+                # black framebuffer), `count` is a C-level scan (~0.25 ms).
+                if buf.count(0) != len(buf):
                     return buf
             except Exception:
                 pass

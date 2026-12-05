@@ -137,9 +137,13 @@ class SystemBus:
         """Register an address range backed by mapped RAM."""
         self.ram_regions.append((base_addr, size))
 
-    def is_ram(self, address: int) -> bool:
-        """Check if an address is backed by mapped RAM (and not claimed by an MMIO device)."""
-        if self._find_device(address) is not None:
+    def is_ram(self, address: int, check_device: bool = True) -> bool:
+        """Check if an address is backed by mapped RAM (and not claimed by an MMIO device).
+
+        ``check_device=False`` skips the device-table probe for callers that have just run it
+        (the MMIO hooks do, on every access, and it is the second-hottest Python call there).
+        """
+        if check_device and self._find_device(address) is not None:
             return False
         for base, size in self.ram_regions:
             if base <= address < base + size:
@@ -243,7 +247,7 @@ class SystemBus:
                     uc.mem_write(address, struct.pack("<H", val & 0xFFFF))
                 elif size == 4:
                     uc.mem_write(address, struct.pack("<I", val & 0xFFFFFFFF))
-            elif self.is_ram(address):
+            elif self.is_ram(address, check_device=False):
                 # Address is backed by mapped RAM: preserve existing RAM contents
                 try:
                     raw = uc.mem_read(address, size)
@@ -277,7 +281,7 @@ class SystemBus:
             if match is not None:
                 offset, dev = match
                 dev.write(offset, size, value)
-            elif not self.is_ram(address):
+            elif not self.is_ram(address, check_device=False):
                 self._record_unmapped_access("write", address, size, self.cpu.pc, value)
 
             if self.write_callbacks:
@@ -327,7 +331,7 @@ class SystemBus:
         if match is not None:
             offset, dev = match
             return dev.read(offset, size)
-        if not self.is_ram(address):
+        if not self.is_ram(address, check_device=False):
             self._record_unmapped_access("read", address, size, self.cpu.pc)
             return self.default_ack_value
         try:
@@ -350,7 +354,7 @@ class SystemBus:
             offset, dev = match
             dev.write(offset, size, val)
             return
-        if not self.is_ram(address):
+        if not self.is_ram(address, check_device=False):
             self._record_unmapped_access("write", address, size, self.cpu.pc, val)
             return
         if size == 1:

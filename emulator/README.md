@@ -97,6 +97,9 @@ Review these limits before using the emulator for firmware safety analysis (see 
 ### Prerequisites
 - Python 3.10 or newer.
 - Git.
+- Optional: a C compiler (`cc`/`clang`/`gcc`). The emulator builds its small native
+  accelerator on first use if one is present; without it the pure-Python hooks are used and
+  nothing else changes (see *Native acceleration* below).
 
 ### Steps
 1. Clone the repository:
@@ -108,6 +111,45 @@ Review these limits before using the emulator for firmware safety analysis (see 
    ```bash
    pip install unicorn capstone pillow pytest
    ```
+
+### Native acceleration (optional)
+
+`emulator/native/busfast.c` holds the Unicorn callbacks that CPython cannot afford to run once per
+instruction. Today that is the ThreadX scheduler idle-wake hook: it fires once per idle-loop
+iteration (~3 instructions) for as long as the RTOS has no ready thread, which is most of a boot.
+In Python it costs ~900 ns per iteration (3.3 MIPS); the C body is ~100 ns (~25 MIPS).
+
+It is optional and needs no build step:
+
+1. a prebuilt binary in `emulator/native/prebuilt/<sys>-<machine>/busfast.{so,dylib,dll}`, if one
+   is dropped there (contributors add these for machines without a compiler);
+2. otherwise the shim is compiled once on first use into a cache directory
+   (`$VBRAIN_NATIVE_CACHE`, default `<tmp>/dsmc2-vbrain-native/`), keyed by source hash + platform,
+   with whichever of `cc` / `clang` / `gcc` is present;
+3. otherwise nothing — every hook keeps its pure-Python implementation and behaviour is identical
+   (slower only).
+
+The C file links against nothing: Python hands it `uc_hook_add` / `uc_reg_*` / `uc_mem_read` /
+`uc_emu_stop` from the already-loaded `libunicorn`, so the build line is a bare `cc -O2 -shared`.
+Set `VBRAIN_NO_NATIVE=1` to force the pure-Python path.
+
+Equivalence is pinned by `tests/test_native_accel.py`: both paths boot the same image and must match
+`boot --expect` (status, PC, SP, every thread's state/priority/run count/stack).
+
+Measured on the stock 7.4.1 image (same run, `--expect`-identical, only the hook differs):
+
+| boot budget | pure Python | native shim | |
+|---|---|---|---|
+| 120M + `--late-init` | 49.0 s | 23.8 s | 2.1× |
+| 200M | 42.6 s | 22.3 s | 1.9× |
+| 400M | 107.4 s | 38.3 s | 2.8× |
+| 1.5G (default budget) | 445.6 s | 131.1 s | 3.4× |
+
+Identical firmware state in every row (`boot --expect` / full JSON diff), same threads and PCs.
+
+The gap widens with the budget because the boot spends an increasing share of its instructions in
+the scheduler idle loop — which is exactly what the hook accelerates (`bench --compare` reproduces
+the table for your machine).
 
 ---
 
@@ -164,6 +206,17 @@ python -m emulator.cli run --web-port 8765 --no-browser
    1G-instruction budget then means emulated time, not executed instructions. Measured on stock
    7.4.1 at `-n 1500000000`: 18.7 s instead of ~440 s, identical threads, states and run counts.
    Do not use it with `--expect`, `diverge` or the move test, which compare exact instruction counts.
+   With the native idle-wake hook the plain instruction budget already runs at ~3× the old speed,
+   so `--fast-idle` is a smaller additional step than it used to be (it still removes the wait).
+
+### Measure Boot Throughput
+```bash
+python -m emulator.cli bench -n 400000000            # one timed boot, reports MIPS + hook backend
+python -m emulator.cli bench -n 400000000 --compare  # same boot with the native shim disabled
+```
+`bench` reports which idle-wake hook ran (`native`/`python`) and, with `--compare`, the speedup.
+The gap grows with the budget because the boot spends an increasing share of its instructions in
+the scheduler idle loop, which is exactly what the native hook accelerates.
 
 ### Boot a Relinked Image (Moved Sections)
 vbrain names firmware addresses (reset/IRQ handlers, ThreadX globals and TCBs, the idle loop, seeded RAM cells, stubbed helpers) as stock 7.4.1 addresses. A relinked image whose sections moved ships an `addrmap.tsv` (`stock_start stock_end layout_start section` per row; addresses outside every row are fixed: MMIO, heap, DMA pool, stack). Pass it with `--addr-map` (`boot`, `run`, `inspect`): every one of those addresses is translated, and the result also carries the final PC/SP and each thread's TCB/entry/stack mapped back to stock addresses. Reset PC, SP and the IRQ handler come from the image's own vector header; a base stub `ldr pc, [pc, #-4]; .word <vectors>` is followed.
@@ -219,6 +272,7 @@ All emulator code, tests, documentation, assets, and test configuration reside i
 ```
 emulator/
 ├── core/                  # CPU (Unicorn JIT), SystemBus, FirmwareManager, AddrMap, TraceProbe, divergence finder, SnapshotManager, Faults
+├── native/                # Optional C accelerator (busfast.c + prebuilt/ drop-in binaries)
 ├── devices/               # OMAP3630 peripherals (INTC, PRCM, GPTimer, sDMA, McSPI, McBSP, UART, I2C, GPMC, GPIO, DSS, HDQ, CamISP, IobXaui, Sidekick)
 ├── coprocessors/          # Xtensa (IOB0, IOB1, ISP), TI C64x+ DSP, OmapMailbox, OmapIva2Mmu, and C2C interconnect
 ├── rcp/                   # RED Command Protocol parser, TCP server, RFTP server, and script engine

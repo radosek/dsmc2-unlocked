@@ -153,6 +153,9 @@ _SATA_ATTACH_ENGINE_REGS: Dict[int, int] = {
 # first read -- satisfying ``FUN_807B3044`` on poll 1 so the tick-spin is never entered -- and
 # reads 0 afterwards -- satisfying ``FUN_807B30DC``'s clear-wait on its first poll. Each read
 # re-arms independently per IOB core, so a later command's poll pair sees the same set-then-clear.
+# The guest reads land on ``IobXauiAhbDevice`` (registered on the bus for the whole 0x1C000000
+# window), which delegates these two offsets here: this object is the single consumer of the
+# pulse, and the camera's XAUI window hook deliberately skips them to avoid double-consuming it.
 IOB_CMDRESP_OFFS = (0x0B0018, 0x0B001C)   # 0x800B0018 (IOB0) / 0x800B001C (IOB1) & 0x3FFFFFF
 IOB_CMD_DONE_BIT = 0x00020000             # command-done bit the FW polls (FUN_807B3044/30DC)
 

@@ -10,6 +10,7 @@ import sys
 import time
 
 from emulator.camera import Dsmc2Camera
+from emulator.core import native
 from emulator.core.addrmap import AddrMap
 from emulator.core.snapshot import SnapshotManager
 
@@ -119,6 +120,7 @@ def cmd_boot(args):
         "status": "SUCCESS" if success else "FAILED",
         "instructions_executed": cam.instruction_count,
         "duration_seconds": round(duration, 3),
+        "accelerator": {"idle_wake_hook": cam.idle_wake_backend, "detail": native.describe()},
         "pc": f"0x{cam.cpu.pc:08X}",
         "sp": f"0x{cam.cpu.sp:08X}",
         "cpsr": f"0x{cam.cpu.cpsr:08X}",
@@ -183,6 +185,60 @@ def cmd_boot(args):
                 print(f"  MISMATCH {line}")
 
     sys.exit(0 if success else 1)
+
+
+def _bench_once(args, fast_idle: bool) -> dict:
+    """One boot, timed, with the accelerator state it used."""
+    cam = make_camera(args)
+    cam.fast_idle = fast_idle
+    t0 = time.perf_counter()
+    cam.boot(initial_instructions=args.instructions)
+    dt = time.perf_counter() - t0
+    return {
+        "instructions": args.instructions,
+        "seconds": round(dt, 3),
+        "mips": round(args.instructions / dt / 1e6, 2),
+        "idle_wake_hook": cam.idle_wake_backend,
+        "native": native.describe(),
+        "threads": len(cam.get_threads()),
+        "pc": f"0x{cam.cpu.pc:08X}",
+    }
+
+
+def cmd_bench(args):
+    """Time a boot; --compare runs the same boot with the native shim disabled.
+
+    The idle-wake hook fires once per scheduler idle-loop iteration for as long as the RTOS has
+    no ready thread, so it dominates any boot that waits (NAND mount completions, driver sleeps).
+    ``--compare`` boots the image twice, in two processes, with and without the shim.
+    """
+    result = _bench_once(args, args.fast_idle)
+    if args.compare:
+        import subprocess
+        cmd = [sys.executable, "-m", "emulator.cli", "bench", "-n", str(args.instructions), "--json"]
+        if args.firmware:
+            cmd += ["-f", args.firmware]
+        if args.addr_map:
+            cmd += ["--addr-map", args.addr_map]
+        if args.fast_idle:
+            cmd += ["--fast-idle"]
+        env = dict(os.environ, VBRAIN_NO_NATIVE="1")
+        out = subprocess.run(cmd, capture_output=True, text=True, env=env, cwd=os.getcwd())
+        ref = json.loads([ln for ln in out.stdout.splitlines() if ln.startswith("BENCH ")][-1][6:])
+        speedup = ref["seconds"] / result["seconds"] if result["seconds"] else 0.0
+        result["compare"] = {"python": ref, "speedup": round(speedup, 2)}
+        if not args.json:
+            print(f"    without shim: {ref['seconds']:.2f}s ({ref['mips']:.1f} MIPS, "
+                  f"hook={ref['idle_wake_hook']})")
+            print(f"    speedup: {speedup:.2f}x")
+    if args.json:
+        print("BENCH " + json.dumps(result))
+    else:
+        print(f"[*] {result['native']}")
+        print(f"[*] idle-wake hook: {result['idle_wake_hook']}")
+        print(f"[*] {result['instructions']:,} instructions in {result['seconds']}s "
+              f"({result['mips']} MIPS), {result['threads']} threads, PC {result['pc']}")
+    sys.exit(0)
 
 
 def cmd_run(args):
@@ -377,6 +433,19 @@ def main():
                         help="Reference boot --json result; exit 1 unless status, stock-mapped pc/sp and every thread "
                              "(name, state, priority, run count, TCB/entry/stack in stock addresses) match")
     p_boot.set_defaults(func=cmd_boot)
+
+    # Subcommand: bench
+    p_bench = subparsers.add_parser("bench", help="Time a boot; --compare toggles the native shim")
+    p_bench.add_argument("-n", "--instructions", type=int, default=400_000_000,
+                         help="Instruction budget to time (default: 400M, long enough to include idle waits)")
+    p_bench.add_argument("-f", "--firmware", type=str, default=None, help="Path to dsmc_program.mem")
+    p_bench.add_argument("--addr-map", type=str, default=None, help=ADDR_MAP_HELP)
+    p_bench.add_argument("--fast-idle", action="store_true",
+                         help="Skip scheduler idle spinning (budget = emulated time)")
+    p_bench.add_argument("--compare", action="store_true",
+                         help="Boot again in a second process with the native shim disabled and report the speedup")
+    p_bench.add_argument("--json", action="store_true", help="Output machine-readable JSON")
+    p_bench.set_defaults(func=cmd_bench)
 
     # Subcommand: run
     p_run = subparsers.add_parser("run", help="Run virtual camera")

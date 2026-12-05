@@ -275,10 +275,12 @@ def test_iob_xaui_ahb_device_window(camera):
 
     # +0xB0020 returns ready status bit 2 (0x4)
     assert camera.bus.read_u32(0x1C0B0020) == 0x00000004
-    # +0xB0000..+0xB0FFF toggles 0xFFFFFFFF / 0x00000000 for wait_for_iob_status_set/clear
-    assert camera.bus.read_u32(0x1C0B0018) == 0xFFFFFFFF
+    # +0xB0018/+0xB001C are the IOB command-response words: the done bit (0x20000) reads SET on the
+    # first poll (FUN_807B3044 SET-wait) then CLEAR on the next (FUN_807B30DC CLEAR-wait), and the
+    # pulse re-arms for the following command. Independent of the status-page toggle.
+    assert camera.bus.read_u32(0x1C0B0018) == 0x00020000
     assert camera.bus.read_u32(0x1C0B0018) == 0x00000000
-    assert camera.bus.read_u32(0x1C0B001C) == 0xFFFFFFFF
+    assert camera.bus.read_u32(0x1C0B001C) == 0x00020000
     assert camera.bus.read_u32(0x1C0B001C) == 0x00000000
 
     # With XAUI link down, IOB status window reports 0
