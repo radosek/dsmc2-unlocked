@@ -155,3 +155,35 @@ identity and the debug/shell flags are the same on Epic Dragon as on DSMC2. The
 difference is **how many** capabilities the older body carries, not **how** they
 work. The feature and access docs in this repository apply, with the caveat that a
 capability tied to Weapon-era silicon simply is not there to turn on.
+
+## Serial shell with no media — the preset-over-RCP bootstrap (verified EPIC-M)
+
+The serial shell is reached the same way as on DSMC2 — a `.preset` that sets
+`DEBUG_ENABLE_SHELL=1` and routes the CTRL port to the shell
+(`COMM_SERIAL_PORT_PROTOCOL=4`, `UART_PROTOCOL_SERIAL_SHELL`) — but **no mini-mag
+is required**. RCP (and its file-transfer sub-protocol RFTP) runs over the CTRL
+serial port, and the camera registers `/force_preset` as an RFTP virtual
+directory on internal NAND. Push the preset there, reboot, and the shell comes up.
+
+```
+# CTRL port must be in RED Command Protocol (menu) so the camera speaks RCP.
+# Over the serial bridge (RP2040 + MAX3232 @5V), no mag inserted:
+rftp-rs x shell-preset --serial /dev/cu.usbmodemXXXX --version 16
+# reboot; shell on CTRL @115200 8N1 ~12 s after power-on (dsh> prompt).
+```
+
+Two generation details that must match the body or the camera **imports the
+preset into `/presets` but silently never applies it**:
+
+- **Preset format version.** DSMC1 EPIC-M = **16** (read a live-exported
+  `Stills.preset` to confirm; it is not always the package's build number).
+  DSMC2 7.x = 17. The Toolkit's shipped 6.x files read as 15.
+- **The `.preset` `info` table has five columns**, not two:
+  `info(version, delete_after_apply, has_pin_whitelist, has_version_whitelist,
+  has_camera_type_whitelist)`. A two-column `info` happens to apply on DSMC2 but
+  fails the DSMC1 apply path. `dsmc-fw-core`'s preset builder now always writes
+  all five (`preset build` / `preset decrypt` to inspect; the serial push is
+  `rftp-rs shell-preset`).
+
+`UART_PROTOCOL_SERIAL_SHELL = 4` and `UART_PROTOCOL_RCP = 5` are identical across
+DSMC1 and DSMC2 (RCP SDK `uart_protocol_t`).

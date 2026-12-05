@@ -425,7 +425,20 @@ fn cmd_preset(args: &[String]) -> Result<(), String> {
             println!("wrote {} ({} bytes)", out, ct.len());
             Ok(())
         }
-        _ => Err(format!("preset: expected `read` or `build`\n\n{USAGE}")),
+        Some("decrypt") => {
+            // decrypt <in.preset> <out.sqlite> — write the plaintext SQLite image
+            // (for inspecting a genuine preset's schema/rows vs a built one).
+            let inp = args.get(1).ok_or("preset decrypt: missing <in.preset>")?;
+            let out = args.get(2).ok_or("preset decrypt: missing <out.sqlite>")?;
+            let ct = std::fs::read(inp).map_err(|e| e.to_string())?;
+            let pt = preset::decrypt(&ct);
+            std::fs::write(out, &pt).map_err(|e| e.to_string())?;
+            println!("wrote {} ({} bytes plaintext sqlite)", out, pt.len());
+            Ok(())
+        }
+        _ => Err(format!(
+            "preset: expected `read`, `build`, `diff` or `decrypt`\n\n{USAGE}"
+        )),
     }
 }
 

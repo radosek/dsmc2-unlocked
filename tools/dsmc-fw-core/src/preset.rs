@@ -187,12 +187,17 @@ pub fn build_plaintext_db(version: i64, pairs: &[(String, String)]) -> Result<Ve
             return Err(format!("file_control RESERVE_BYTES failed rc={rc}"));
         }
     }
+    // The camera's preset-apply reads all five info columns; a genuine 6.x/7.x
+    // preset carries them (verified against a live-exported Stills.preset). An
+    // info table with only version+delete_after_apply makes apply fail -> the
+    // preset is imported to /presets but never applied (DSMC1 EPIC-M, 2026-12).
     con.execute_batch(
-        "CREATE TABLE info(version, delete_after_apply);\
+        "CREATE TABLE info(version, delete_after_apply, has_pin_whitelist, \
+         has_version_whitelist, has_camera_type_whitelist);\
          CREATE TABLE parameters(name UNIQUE, value);",
     )
     .map_err(|e| e.to_string())?;
-    con.execute("INSERT INTO info VALUES(?1, 0)", [version])
+    con.execute("INSERT INTO info VALUES(?1, 0, 0, 0, 0)", [version])
         .map_err(|e| e.to_string())?;
     for (name, value) in pairs {
         // numeric values go in as integers, else as text — matches python.
@@ -295,6 +300,42 @@ mod tests {
         assert!(names.contains(&"SOME_TEXT".to_string()));
         let shell = got.params.iter().find(|(n, _)| n == "DEBUG_ENABLE_SHELL").unwrap();
         assert_eq!(shell.1, "1");
+    }
+
+    #[test]
+    fn built_info_has_all_five_genuine_columns() {
+        // A genuine RED preset's `info` table carries five columns; a 2-column
+        // info makes the camera's preset-apply fail (verified: DSMC1 EPIC-M
+        // imported the preset to /presets but never applied it until the three
+        // whitelist columns were added). Guard the schema so it can't regress.
+        let ct = make_with(16, &[("DEBUG_ENABLE_SHELL".to_string(), "1".to_string())], fixed_nonce)
+            .expect("build");
+        let pt = decrypt(&ct);
+        let con = rusqlite::Connection::open_in_memory().unwrap();
+        con.execute_batch("ATTACH DATABASE ':memory:' AS t;").ok();
+        // deserialize the image and read the column list of `info`
+        let tmp = std::env::temp_dir().join(format!("info_cols_{}.sqlite", std::process::id()));
+        std::fs::write(&tmp, &pt).unwrap();
+        let c = rusqlite::Connection::open(&tmp).unwrap();
+        let cols: Vec<String> = c
+            .prepare("SELECT name FROM pragma_table_info('info')")
+            .unwrap()
+            .query_map([], |r| r.get::<_, String>(0))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect();
+        let _ = std::fs::remove_file(&tmp);
+        drop(con);
+        assert_eq!(
+            cols,
+            vec![
+                "version",
+                "delete_after_apply",
+                "has_pin_whitelist",
+                "has_version_whitelist",
+                "has_camera_type_whitelist",
+            ]
+        );
     }
 
     #[test]
