@@ -38,6 +38,7 @@ import struct
 from typing import Dict, Any, List, Optional, Tuple
 from emulator.core.bus import Device
 from emulator.devices.mcspi import OmapMcspi, SpiTargetDevice
+from emulator.devices.iob_xaui import IOB_CMDRESP_OFFS
 
 
 # SPI frame opcodes (byte[0] of a transfer), FW-proven.
@@ -305,6 +306,15 @@ class IobXauiAhbDevice(Device):
         sata_val = self._read_sata_ahci_reg(aligned_off)
         if sata_val is not None:
             return sata_val
+        # IOB command-response mailbox (0x800B0018 IOB0 / 0x800B001C IOB1 -> window
+        # 0x0B0018/0x0B001C). This is the ack of an ``xsys_iob_cmd_tx`` command, not an
+        # ``iob_status_handshake_enabled`` status word: the Monitor-Pipeline init child issues
+        # command 0x26 (iob_mon_init_black_frame @0x807B45FC) and then polls this word for the
+        # done bit via FUN_807B3044 / FUN_807B30DC, so it must be answered even when the status
+        # page toggle below is disabled -- the window model owns the done-bit pulse (read-to-
+        # clear, re-armed per command) and is the single consumer of that state.
+        if self.xaui_window is not None and aligned_off in IOB_CMDRESP_OFFS:
+            return self.xaui_window.read(aligned_off, 4)
         val = self.regs.get(aligned_off, 0x00000000)
         if 0x000B0000 <= aligned_off < 0x000B1000:
             if not self.xaui_link_up or not self.iob_status_handshake_enabled:

@@ -390,9 +390,14 @@ class Dsmc2Camera:
         """
         win = self.iob_xaui
 
+        from emulator.devices.iob_xaui import IOB_CMDRESP_OFFS
+
         def _xaui_read_hook(uc, access, address, size, value, user_data):
             off = address - 0x1C000000
-            if not win.is_status_reg(off):
+            # The command-response word (0x0B0018/0x0B001C) is owned by IobXauiAhbDevice, which is
+            # registered on the bus for this whole window and consumes the window's done-bit pulse
+            # exactly once per read. Answering it here as well would consume two arms per access.
+            if off in IOB_CMDRESP_OFFS or not win.is_status_reg(off):
                 return
             val = win.read(off, size)
             try:
@@ -1166,11 +1171,13 @@ class Dsmc2Camera:
                 "completes. The Driver thread (@0x8066C92C) then dispatches the DSS/display + DSP/"
                 "audio init_parallel batch -- Monitor Pipeline (0x2000 @0x8074C9E4), HDMI (0x4000), "
                 "HDSDI (0x8000), DSP (0x40000 @0x80670FFC), Audio (0x80000) -- and blocks on its "
-                "final wait_for_init_flags(0xCF3CF7FF). Under the current thread scheduler those "
-                "display-batch init_parallel children are not resumed after the IOB/ISP-download "
-                "bit sets, so boot stalls at 0x%08X (missing 0x%08X) with the Driver parked in the "
-                "ThreadX scheduler (~0x80EA4A94) and run_application (Starter Thread @0x80008E24) "
-                "still semaphore-blocked. Next milestone: DSS/DSP display-init batch dispatch."
+                "final wait_for_init_flags(0xCF3CF7FF). The display half now completes: each child's "
+                "IOB black-frame command (xsys_iob_cmd_tx 0x26 -> iob_mon_init_black_frame "
+                "@0x807B45FC) is acked through the IOB command-response word (0x800B0018/0x800B001C, "
+                "done bit 0x20000) served by IobXauiAhbDevice/IobXauiWindow, so Monitor Pipeline | "
+                "HDMI | HDSDI set and boot reaches 0x%08X. Next milestone: the DSP (0x40000) + Audio "
+                "(0x80000) init children, still missing 0x%08X with run_application (Starter Thread "
+                "@0x80008E24) semaphore-blocked."
                 % (flags, display_missing)
                 if barrier_passed else
                 "board bring-up complete (0xC3300FFF, Fan 0x800 set) but the SATA/Media storage "
