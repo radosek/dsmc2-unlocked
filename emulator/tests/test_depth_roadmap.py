@@ -157,7 +157,7 @@ def test_sidekick_mcu_controls_and_oled(tmp_path):
 
     # Camera link handshake speaks ASCII #$SIDEHD:C|S:<cmd>: (not RCP2)
     assert sk.handle_camera_frame("#$SIDEHD:C:SMWHO:") == "#$SIDEHD:S:SMWHO:SIDEHD:"
-    assert sk.handle_camera_frame("#$SIDEHD:C:SMVER:") == "#$SIDEHD:S:SMVER:1:0:"
+    assert sk.handle_camera_frame("#$SIDEHD:C:SMVER:") == "#$SIDEHD:S:SMVER:V5C:"
     assert sk.handle_camera_frame("#$SIDEHD:C:FUIBRT:75:") == "#$FUI:S:FUIBRTAK:"
     assert sk.flatui.brightness == 75
 

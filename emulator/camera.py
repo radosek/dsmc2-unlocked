@@ -248,7 +248,7 @@ class Dsmc2Camera:
         # 6. Physical Rig & Modular Connector Slot Manager
         self.rig = RigManager(camera=self)
 
-        # 7. Sidekick MCU + 220x176 Monochrome OLED & Rotary Controls
+        # 7. Sidekick MCU (STM32F303, USART ASCII) + FlatUI 160x128 RGB OLED
         self.sidekick = SidekickMcu()
         self.sidekick.attach_camera(self)
         self._active_iob_upload_core: Optional[int] = None

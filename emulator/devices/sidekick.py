@@ -317,7 +317,7 @@ class SidekickMcu:
         if cmd == "SMWHO":
             resp = "#$SIDEHD:S:SMWHO:SIDEHD:"
         elif cmd == "SMVER":
-            resp = "#$SIDEHD:S:SMVER:1:0:"
+            resp = "#$SIDEHD:S:SMVER:V5C:"
         elif cmd.startswith("FUILCD") or cmd.startswith("FUIBRT"):
             fui_frame = frame.replace("#$SIDEHD:", "#$FUI:", 1)
             self.usart2_tx.append(fui_frame)
