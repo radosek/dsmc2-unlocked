@@ -143,6 +143,9 @@ Measured on the stock 7.4.1 image (same run, `--expect`-identical, only the hook
 | 120M + `--late-init` | 49.0 s | 23.8 s | 2.1× |
 | 200M | 42.6 s | 22.3 s | 1.9× |
 | 400M | 107.4 s | 38.3 s | 2.8× |
+| 1.5G (default budget) | 445.6 s | 131.1 s | 3.4× |
+
+Identical firmware state in every row (`boot --expect` / full JSON diff), same threads and PCs.
 
 The gap widens with the budget because the boot spends an increasing share of its instructions in
 the scheduler idle loop — which is exactly what the hook accelerates (`bench --compare` reproduces
