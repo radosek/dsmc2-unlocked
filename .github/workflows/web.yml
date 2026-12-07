@@ -1,13 +1,16 @@
 name: web
 
 # Builds and tests the browser workbench (web/) and the Rust crates it compiles
-# to WebAssembly. Pull requests only build and test. Publishing to GitHub Pages
-# happens only when the workflow is run by hand (Actions → web → Run workflow),
-# so nothing goes live until it has been tested.
+# to WebAssembly. A push to main that touches those paths builds AND deploys to
+# GitHub Pages; pull requests only build and test; a manual run can deploy on
+# demand. The path filter means unrelated pushes do nothing.
 
 on:
-  pull_request:
-    paths:
+  # A push to main that touches the workbench (or a crate it compiles in) both
+  # builds AND deploys. Other pushes do nothing — the path filter gates it.
+  push:
+    branches: [main]
+    paths: &web-paths
       - "web/**"
       - "tools/dsmc-core/**"
       - "tools/dsmc-fw-core/**"
@@ -15,6 +18,11 @@ on:
       - "tools/dsmcdbg/**"
       - "tools/fw-crypto/**"
       - ".github/workflows/web.yml"
+  # PRs only build and test (no deploy), same path filter.
+  pull_request:
+    paths: *web-paths
+  # Manual run, optionally publishing — the escape hatch for a deploy with no
+  # matching code change (e.g. re-publish main as-is).
   workflow_dispatch:
     inputs:
       deploy:
@@ -70,7 +78,7 @@ jobs:
           path: web/dist
 
   deploy:
-    if: github.event_name == 'workflow_dispatch' && inputs.deploy
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.deploy)
     needs: build
     runs-on: ubuntu-latest
     permissions:
