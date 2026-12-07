@@ -99,9 +99,8 @@ Notes that save time in the field:
   `0x02`/`0x05` (NAND `/env`) → `0x03`/`0x04` (1-Wire boards) → `0x06` (sensor type) →
   `0x01` (sensor board) → `0x07` (X12 at preview).
 
-> Deeper technical detail: `dsmc2-sdk/findings/boot/STARTUP_ERROR_CODES.md` (all raise sites,
-> the signature-tier gate, notification routing) and `STARTUP_ERROR_0X02.md` (the five `0x02`
-> failure modes plus the extra-`/env`-file case).
+> Deeper technical detail (all raise sites, the signature-tier gate, notification routing, the
+> five `0x02` failure modes and the extra-`/env`-file case) is covered in the contributor SDK.
 
 ### `Error: 0x01` — Sensor Board / Coprocessor Init Failure
 
@@ -162,8 +161,8 @@ and compares it with the stored signature files.
 - **Triage**: `env` shell command (prints the signature warning), `test 1wire scan`,
   and a `/env` listing. Compare the signed variable set, not just the `SIGNATURE*` files.
 
-> Full failure-mode analysis, the "extra file" case and the repair procedure:
-> `dsmc2-sdk/findings/boot/STARTUP_ERROR_0X02.md`.
+> Full failure-mode analysis, the "extra file" case and the repair procedure are covered in
+> the contributor SDK.
 
 ---
 
