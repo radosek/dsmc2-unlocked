@@ -1,11 +1,16 @@
 # Anamorphic De-Squeeze Ratios
 
-> **Status: researched and offline-testable, not yet applied on a camera.** The
-> mechanism below is read from the firmware and the patch set is designed and
-> self-checked, but it has **not** been run on a live body. Every patch here can be
-> applied to RAM over the shell (`write reg`), where it is lost on power cycle, so
-> it is testable without any permanent change — but treat the specific gains as
-> unverified until someone confirms them on hardware.
+> **Status: implemented and emulation-verified (per-function and full-system), not
+> yet confirmed on a camera.** The mechanism below is read from the firmware, the
+> patch set is built, and it is proven two ways in emulation: each patched function
+> in isolation under Unicorn, and — the decisive test — the firmware's **own** list
+> generator running on the fully booted 7.4.1 image, which emits anamorphic code 6
+> for a live format (1.5x enters the format list) and resolves it to the name
+> "1.5x" and the 2/3 de-squeeze, on the real format/sensor tables. See
+> [Verification](#verification). Every patch is applied to RAM over the shell
+> (`write reg`) and lost on power cycle, so it is reversible; the one step emulation
+> cannot do — confirm the menu pixels and a tagged clip on a live body — is still
+> outstanding.
 
 This page explains how the DSMC2 selects anamorphic de-squeeze ratios and what it
 would take to add ratios the menu does not offer.
@@ -86,10 +91,33 @@ Because there is no MMU and the bootloader does not verify the running image
 ([platform.md](../platform.md)), such a patch can be applied live with `write reg`
 for testing and only made permanent by writing it into the boot slot.
 
+## Verification
+
+Two levels of emulation, both green:
+
+1. **Per-function (Unicorn).** Each patched function is executed in isolation with
+   its external calls stubbed: the de-squeeze table (codes 0–7, including the added
+   4/6/7 and the >7 clamp), the name table ("1.5x"/"1.6x"/"1.65x"), and the list
+   trampoline (appends code 6 when the stock count is 1–5, caps at 6, leaves count 0
+   untouched). This proves the ARM bytes and the branch targets.
+   (`dsmc2-sdk/sdk/tests/test_patches_zig_unicorn.py`.)
+
+2. **Full-system (vbrain).** The real 7.4.1 app is booted to Camera State Manager,
+   the `ana-15x` patch is applied into live DDR, and the firmware's own
+   `FUN_8076c4dc` list generator / `FUN_8056fb0c` name / `FUN_8076c204` de-squeeze
+   are called directly against the genuine format/sensor tables — the context the
+   Unicorn test can only stub. A/B on the same booted machine: before the patch the
+   list for a live format has no code 6 and code 6 has no name; after it, 6 is
+   appended (count grows by one, stock entries unchanged), names "1.5x", and
+   de-squeezes 2/3. (`emulator/tests/test_anamorphic_realfw.py`.)
+
+This is as far as emulation can prove the feature. What remains is a camera.
+
 ## Honest limits
 
-- **Not verified on a camera.** The addresses and the format logic are read from
-  7.4.1; the gains are not confirmed on hardware.
+- **Not confirmed on a camera.** Emulation proves the firmware builds the list,
+  names the ratio, and computes the de-squeeze; it does not render the physical
+  menu or write a real clip. Confirm the menu entry and one tagged clip on a body.
 - A ratio is a **display de-squeeze**, not a new sensor mode. It changes how the
   image is un-stretched for monitoring/output, nothing about capture. It does not
   crop either — the frame is unchanged and only the metadata tag differs.
