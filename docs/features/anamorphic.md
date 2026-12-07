@@ -100,7 +100,6 @@ Two levels of emulation, both green:
    4/6/7 and the >7 clamp), the name table ("1.5x"/"1.6x"/"1.65x"), and the list
    trampoline (appends code 6 when the stock count is 1–5, caps at 6, leaves count 0
    untouched). This proves the ARM bytes and the branch targets.
-   (`dsmc2-sdk/sdk/tests/test_patches_zig_unicorn.py`.)
 
 2. **Full-system (vbrain).** The real 7.4.1 app is booted to Camera State Manager,
    the `ana-15x` patch is applied into live DDR, and the firmware's own

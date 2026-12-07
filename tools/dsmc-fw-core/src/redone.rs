@@ -1,8 +1,8 @@
 //! RED ONE `redone.su` firmware unpacker — port of
 //! `tools/redone-su/redone_su_decrypt.py`.
 //!
-//! DSMC1-era (RED ONE, PPC405 + VxWorks + Xilinx IOFPGA). PUBLIC: only
-//! DSMC3/Komodo is held. This is a READ/DECRYPT tool (unpack only).
+//! DSMC1-era (RED ONE, PPC405 + VxWorks + Xilinx IOFPGA). This is a
+//! READ/DECRYPT tool (unpack only).
 //!
 //! Format: `redone.su` is a plain POSIX tar with four members:
 //!   redone.1  openssl `enc` AES-256-CBC (`Salted__` + 8B salt, MD5 KDF) ->

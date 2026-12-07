@@ -79,7 +79,7 @@ ASSERTED tuning note for the raw tach word and the exact part number — see its
 
 ## Follow-up depth work (NOT in this PR — listed per the design doc)
 
-These are the depth milestones from `research/docs/build/VBRAIN_DEPTH_DESIGN.md` (RED-local).
+These are the depth milestones on the roadmap.
 They are the path from "boots to the ThreadX park" to "exercises the source build's late
 init / UI / record / playback on models we trust." Each item names the finding that is the
 source of truth.

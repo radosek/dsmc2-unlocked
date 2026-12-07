@@ -20,7 +20,7 @@ is not a TODO here, don't re-derive it.
 >    - `README.md` — the Ghidra block: symbol/RTTI/subsystem maps, the scripts (`DecFn`,
 >      `RefsToRange`, `WhoCalls`, `LabelFromLogStrings`) and the full rebuild recipe.
 >    - The labeled Ghidra project itself and the clean/typed reworked source are NOT in this
->      public repo (they live in the private working tree + the private SDK repo). Here, read
+>      public repo (they live in the private SDK repo, `dsmc2-sdk`). Here, read
 >      `docs/` and the symbol maps; rebuild Ghidra from the recipe only to read a new fn.
 > 3. **Not just the OMAP app — the peripheral firmwares are documented too.** ISP/IOB
 >    (Xtensa), LSB FPGA, mini-mag, STM32 accessory MCUs: `docs/hardware-fw/peripheral-firmware.md`,
@@ -41,7 +41,7 @@ back up calibration + a stock firmware package first. The build/flash tooling is
 (inactive-slot only, on-camera crc32 match, then BOOT_IMAGE flip) — respect the gates.
 
 ## Scope
-This is the PUBLIC repo. Two sibling repos exist (see `README.md` for the split): a private
-contributor SDK with the buildable/clean/typed source, and the author's private working tree
-with raw dumps. DSMC3/Komodo is **not** part of this project and never appears here. Never
-commit real hardware serials, raw firmware/RAM dumps, or any signing key.
+This is the PUBLIC repo, covering the DSMC1/DSMC2 camera platforms. The buildable/clean/typed
+source lives in the private contributor SDK (`dsmc2-sdk`); see `README.md`. Newer hardware
+generations are out of scope and never appear here. Never commit real hardware serials, raw
+firmware/RAM dumps, or any signing key.
