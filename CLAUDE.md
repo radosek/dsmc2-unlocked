@@ -26,7 +26,13 @@ is not a TODO here, don't re-derive it.
 >    (Xtensa), LSB FPGA, mini-mag, STM32 accessory MCUs: `docs/hardware-fw/peripheral-firmware.md`,
 >    `docs/hardware-fw/stm32-peripheral-mcus.md`, `docs/hardware-fw/accessory-bus.md`,
 >    `docs/platform.md`. Read these before assuming a peripheral is unexplored.
-> 4. **Emulator** (`emulator/`, dsmc2-vbrain) — whole-image boot/move tests without hardware.
+> 4. **TEST WITHOUT THE CAMERA — emulate before bench/flash, never flash to discover.**
+>    - **Whole image:** the vbrain full-system emulator `emulator/` (`python3 -m emulator.cli`,
+>      see `emulator/README.md`) — real `dsmc_program.mem` + OMAP MMIO + ThreadX; boot /
+>      symbol-move / patch-on-boot tests with no hardware.
+>    - **Per-function / per-patch:** `tools/dsmc-fw` `test` / `verify` (Unicorn-backed cave
+>      validators) validate a change image-independently before any flash.
+>    The camera is the final confirmation, not the development loop.
 
 ## Safety
 Development, not a shipping product. **Nothing here is flash-ready by default.** A pre-shell
