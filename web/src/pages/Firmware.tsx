@@ -66,6 +66,16 @@ export default function Firmware() {
   const [viewing, setViewing] = createSignal<number | null>(null);
   const base = () => (pkg()?.name ?? "firmware").replace(/\.bin$/i, "");
 
+  // Drop the extracted package: frees the file byte arrays and lets the images
+  // memo's onCleanup revoke its object URLs. Bump the generation so any
+  // in-flight extract result is discarded.
+  function clear() {
+    generation++;
+    setOut(null);
+    setOpened(null);
+    setFile(null);
+  }
+
   function saveAll() {
     const x = out();
     if (!x) return;
@@ -190,6 +200,9 @@ export default function Firmware() {
                 </Show>
                 <button class="btn primary" onClick={saveAll}>
                   Download all as zip
+                </button>
+                <button class="btn" onClick={clear}>
+                  Clear extracted files
                 </button>
               </div>
             </div>
