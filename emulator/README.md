@@ -160,9 +160,9 @@ the table for your machine).
 To execute the ARM boot sequence, supply unpacked files from a DSMC2 firmware package:
 
 1. Obtain an official DSMC2 firmware package (such as `v7.4.1`).
-2. Unpack the firmware package into `firmware_store/`:
+2. Unpack the firmware package into `firmware_store/` (the old `unpack_combo.py` was rewritten in Rust):
    ```bash
-   python tools/fw-crypto/unpack_combo.py --input <path_to_firmware.pkg> --output firmware_store/unpacked/scarlet_w_7_4_1/
+   dsmc-fw-core unpack --extract <path_to_firmware.pkg> firmware_store/unpacked/scarlet_w_7_4_1/
    ```
 3. Verify that `firmware_store/unpacked/scarlet_w_7_4_1/slot/` contains these files:
    - `dsmc_program.mem` (main ARM executable)
@@ -178,26 +178,26 @@ To execute the ARM boot sequence, supply unpacked files from a DSMC2 firmware pa
 ### Start the Web Studio
 1. Run the `run` command from the repository root:
    ```bash
-   python -m emulator.cli run
+   uv run --with unicorn --with pillow python -m emulator.cli run
    ```
 2. Open `http://127.0.0.1:8765/` in a web browser if it does not open automatically.
 
 To run on a custom port without opening a browser:
 ```bash
-python -m emulator.cli run --web-port 8765 --no-browser
+uv run --with unicorn --with pillow python -m emulator.cli run --web-port 8765 --no-browser
 ```
 
 ### Start Headless Mode (RCP Server Only)
 1. Run the emulator with `--headless`:
    ```bash
-   python -m emulator.cli run --headless --port 1111
+   uv run --with unicorn --with pillow python -m emulator.cli run --headless --port 1111
    ```
 2. Connect an RCP client to `127.0.0.1:1111`.
 
 ### Run a Headless Boot Trace
 1. Run the `boot` command with `--json`:
    ```bash
-   python -m emulator.cli boot --instructions 45000000 --json
+   uv run --with unicorn --with pillow python -m emulator.cli boot --instructions 45000000 --json
    ```
 2. Inspect the JSON output for `pc`, `sp`, `cpsr`, `threads`, and `unknown_mmio_count`.
 3. For long boots add `--fast-idle`: when the ThreadX idle loop is reached with no thread to run and
@@ -211,8 +211,8 @@ python -m emulator.cli run --web-port 8765 --no-browser
 
 ### Measure Boot Throughput
 ```bash
-python -m emulator.cli bench -n 400000000            # one timed boot, reports MIPS + hook backend
-python -m emulator.cli bench -n 400000000 --compare  # same boot with the native shim disabled
+uv run --with unicorn --with pillow python -m emulator.cli bench -n 400000000            # one timed boot, reports MIPS + hook backend
+uv run --with unicorn --with pillow python -m emulator.cli bench -n 400000000 --compare  # same boot with the native shim disabled
 ```
 `bench` reports which idle-wake hook ran (`native`/`python`) and, with `--compare`, the speedup.
 The gap grows with the budget because the boot spends an increasing share of its instructions in
@@ -222,24 +222,24 @@ the scheduler idle loop, which is exactly what the native hook accelerates.
 vbrain names firmware addresses (reset/IRQ handlers, ThreadX globals and TCBs, the idle loop, seeded RAM cells, stubbed helpers) as stock 7.4.1 addresses. A relinked image whose sections moved ships an `addrmap.tsv` (`stock_start stock_end layout_start section` per row; addresses outside every row are fixed: MMIO, heap, DMA pool, stack). Pass it with `--addr-map` (`boot`, `run`, `inspect`): every one of those addresses is translated, and the result also carries the final PC/SP and each thread's TCB/entry/stack mapped back to stock addresses. Reset PC, SP and the IRQ handler come from the image's own vector header; a base stub `ldr pc, [pc, #-4]; .word <vectors>` is followed.
 1. Boot the relinked image and compare it with a stock reference run:
    ```bash
-   python -m emulator.cli boot -f stock.mem -n 1000000000 --json > stock_1G.json
-   python -m emulator.cli boot -f shifted.bin --addr-map addrmap.tsv -n 1000000000 --expect stock_1G.json
+   uv run --with unicorn --with pillow python -m emulator.cli boot -f stock.mem -n 1000000000 --json > stock_1G.json
+   uv run --with unicorn --with pillow python -m emulator.cli boot -f shifted.bin --addr-map addrmap.tsv -n 1000000000 --expect stock_1G.json
    ```
    `--expect` exits non-zero unless the status, the stock-mapped PC/SP and every thread (name, state, priority, run count, TCB/entry/stack) match.
 2. If they differ, find the first instruction where the two stop doing the same thing:
    ```bash
-   python -m emulator.cli diverge -f shifted.bin --addr-map addrmap.tsv -r stock.mem -n 1000000000
+   uv run --with unicorn --with pillow python -m emulator.cli diverge -f shifted.bin --addr-map addrmap.tsv -r stock.mem -n 1000000000
    ```
    Both images run in lockstep with `boot()`'s slicing; a slice whose end state differs is replayed and single-stepped. A divergence is control flow (PC that does not map back, CPSR), an MMIO write that differs, or a CPU fault; register values that differ without mapping back are listed as the soft differences that led there.
 
 ### Save and Restore State Snapshots
 1. Save a snapshot to disk:
    ```bash
-   python -m emulator.cli snapshot save snapshots/baseline.dsmc2 --desc "Booted 45M state"
+   uv run --with unicorn --with pillow python -m emulator.cli snapshot save snapshots/baseline.dsmc2 --desc "Booted 45M state"
    ```
 2. Restore a snapshot from disk:
    ```bash
-   python -m emulator.cli snapshot restore snapshots/baseline.dsmc2
+   uv run --with unicorn --with pillow python -m emulator.cli snapshot restore snapshots/baseline.dsmc2
    ```
 
 ---
@@ -250,15 +250,15 @@ The test suite and `pytest.ini` configuration live inside `emulator/`.
 
 1. Run the full test suite from the repository root:
    ```bash
-   python -m pytest -c emulator/pytest.ini emulator/tests/
+   uv run --with unicorn --with pillow --with pytest python -m pytest -c emulator/pytest.ini emulator/tests/
    ```
 2. Or run the test suite through the CLI and write a JSON report:
    ```bash
-   python -m emulator.cli test -o test_report.json
+   uv run --with unicorn --with pillow python -m emulator.cli test -o test_report.json
    ```
 3. Run a single test file:
    ```bash
-   python -m pytest -c emulator/pytest.ini emulator/tests/test_pr_fixes.py
+   uv run --with unicorn --with pillow --with pytest python -m pytest -c emulator/pytest.ini emulator/tests/test_pr_fixes.py
    ```
 
 *(Tests that require optional gitignored coprocessor or DSP binaries skip automatically when those binaries are absent.)*

@@ -63,7 +63,7 @@ emulator/tests/
 1. Open a terminal in the repository root (`e:\emulator`).
 2. Run the test suite with `emulator/pytest.ini`:
    ```powershell
-   python -m pytest -c emulator/pytest.ini emulator/tests/
+   uv run --with unicorn --with pillow --with pytest python -m pytest -c emulator/pytest.ini emulator/tests/
    ```
 3. Verify that all **215 tests across 38 test modules** pass (tests requiring proprietary firmware in `firmware_store/` skip cleanly via `requires_firmware` on a clean checkout).
 
@@ -71,7 +71,7 @@ emulator/tests/
 1. Open a terminal in the repository root (`e:\emulator`).
 2. Run the `test` subcommand to generate a JSON report:
    ```powershell
-   python -m emulator.cli test -o test_report.json
+   uv run --with unicorn --with pillow python -m emulator.cli test -o test_report.json
    ```
 3. Inspect `test_report.json` to view the exit code and test duration.
 

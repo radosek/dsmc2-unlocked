@@ -37,14 +37,14 @@ If you don't have Rust or Cargo installed, you can run the standalone Python ref
 
 ```sh
 # Run executive triage on an encrypted or plaintext log
-python red_log_triage.py triage <logfile.enc>
+uv run red_log_triage.py triage <logfile.enc>
 
 # Look up any code or symptom
-python red_log_triage.py explain 0x01
-python red_log_triage.py explain fan
+uv run red_log_triage.py explain 0x01
+uv run red_log_triage.py explain fan
 
 # Decode an encrypted log
-python red_log_triage.py decode <logfile.enc> [output.txt]
+uv run red_log_triage.py decode <logfile.enc> [output.txt]
 ```
 
 A decoded log contains the camera and module serials, MAC, and lens data. Read
