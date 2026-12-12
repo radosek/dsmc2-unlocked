@@ -160,9 +160,9 @@ the table for your machine).
 To execute the ARM boot sequence, supply unpacked files from a DSMC2 firmware package:
 
 1. Obtain an official DSMC2 firmware package (such as `v7.4.1`).
-2. Unpack the firmware package into `firmware_store/`:
+2. Unpack the firmware package into `firmware_store/` (the old `unpack_combo.py` was rewritten in Rust):
    ```bash
-   uv run tools/fw-crypto/unpack_combo.py --input <path_to_firmware.pkg> --output firmware_store/unpacked/scarlet_w_7_4_1/
+   dsmc-fw-core unpack --extract <path_to_firmware.pkg> firmware_store/unpacked/scarlet_w_7_4_1/
    ```
 3. Verify that `firmware_store/unpacked/scarlet_w_7_4_1/slot/` contains these files:
    - `dsmc_program.mem` (main ARM executable)
