@@ -27,7 +27,7 @@ is not a TODO here, don't re-derive it.
 >    `docs/hardware-fw/stm32-peripheral-mcus.md`, `docs/hardware-fw/accessory-bus.md`,
 >    `docs/platform.md`. Read these before assuming a peripheral is unexplored.
 > 4. **TEST WITHOUT THE CAMERA — emulate before bench/flash, never flash to discover.**
->    - **Whole image:** the vbrain full-system emulator `emulator/` (`python3 -m emulator.cli`,
+>    - **Whole image:** the vbrain full-system emulator `emulator/` (`uv run --with unicorn --with pillow python -m emulator.cli`,
 >      see `emulator/README.md`) — real `dsmc_program.mem` + OMAP MMIO + ThreadX; boot /
 >      symbol-move / patch-on-boot tests with no hardware.
 >    - **Per-function / per-patch:** `tools/dsmc-fw` `test` / `verify` (Unicorn-backed cave
