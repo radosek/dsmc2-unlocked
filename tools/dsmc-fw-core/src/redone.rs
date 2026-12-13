@@ -356,8 +356,7 @@ mod tests {
         // Encrypt a known plaintext with the same KDF+CBC by hand, then decrypt.
         let salt = [9u8, 8, 7, 6, 5, 4, 3, 2];
         let (k, iv) = bytes_to_key(KEY, &salt, 32, 16);
-        let pt = b"hello redone firmware, this is a test payload!!!"; // 47 bytes
-                                                                      // PKCS#7 pad to 48
+        let pt = b"hello redone firmware, this is a test payload!!!"; // 47 bytes, padded to 48 below
         let mut padded = pt.to_vec();
         let pad = 16 - (padded.len() % 16);
         padded.extend(std::iter::repeat(pad as u8).take(pad));
