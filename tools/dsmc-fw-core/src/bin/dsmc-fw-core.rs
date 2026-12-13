@@ -524,6 +524,10 @@ fn recovery_list(args: &[String]) -> Result<(), String> {
 /// Raw interleaved dump: 2048 data + spare per `stride`. Tagged pages + header
 /// chunks (first 288 data bytes), matching nand_list.py `--raw`.
 fn load_raw(path: &str, stride: usize) -> Result<NandDump, String> {
+    let min = recovery::PAGE_DATA + recovery::PAGE_SPARE;
+    if stride < min {
+        return Err(format!("--stride must be at least {min}"));
+    }
     let f = std::fs::read(path).map_err(|e| e.to_string())?;
     let mut tagged = Vec::new();
     let mut headers = Vec::new();

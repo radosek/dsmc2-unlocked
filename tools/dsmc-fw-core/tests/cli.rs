@@ -137,3 +137,16 @@ fn unpack_list_real_combo_or_skip() {
         "unexpected list output: {stdout}"
     );
 }
+
+#[test]
+fn recovery_list_rejects_a_stride_smaller_than_a_page() {
+    let file = std::env::temp_dir().join(format!("dsmc_stride_{}.bin", std::process::id()));
+    std::fs::write(&file, vec![0u8; 4096]).unwrap();
+    for stride in ["0", "2048", "2111"] {
+        let path = file.to_str().unwrap();
+        let (ok, _, stderr) = run(&["recovery", "list", "--raw", path, "--stride", stride]);
+        assert!(!ok);
+        assert!(stderr.contains("--stride must be at least 2112"), "{stderr}");
+    }
+    let _ = std::fs::remove_file(&file);
+}

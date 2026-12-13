@@ -89,12 +89,9 @@ fn deinterleave(mut raw: Vec<u8>) -> Vec<u8> {
 /// `78 9c` at or after the fixed 0x1a offset (searched, not assumed, so an
 /// off-by-header variant still decodes).
 fn find_zlib(buf: &[u8]) -> Result<usize, String> {
-    // Fast path: the documented fixed offset.
-    if buf.len() >= 0x1c && buf[0x1a..0x1c] == ZLIB_MAGIC {
-        return Ok(0x1a);
-    }
-    buf.windows(2)
-        .position(|w| w == ZLIB_MAGIC)
+    buf.get(0x1a..)
+        .and_then(|tail| tail.windows(2).position(|w| w == ZLIB_MAGIC))
+        .map(|at| at + 0x1a)
         .ok_or_else(|| "no zlib stream (78 9c) found in container".to_string())
 }
 
@@ -144,5 +141,108 @@ mod tests {
         let once = deinterleave(a.clone());
         let twice = deinterleave(once);
         assert_eq!(a, twice);
+    }
+
+    fn zlib(data: &[u8]) -> Vec<u8> {
+        use std::io::Write;
+        let mut enc = flate2::write::ZlibEncoder::new(Vec::new(), Default::default());
+        enc.write_all(data).unwrap();
+        enc.finish().unwrap()
+    }
+
+    /// `.bit` -> on-NAND byte order, the inverse of the documented `RH` order.
+    fn to_nand_order(bits: &[u8]) -> Vec<u8> {
+        let mut out = bits.to_vec();
+        for i in 0..out.len() / 2 {
+            out.swap(2 * i, 2 * i + 1);
+        }
+        out.iter().map(|b| b.reverse_bits()).collect()
+    }
+
+    fn container(zlib_at: usize, stream: &[u8]) -> Vec<u8> {
+        let mut out = vec![0u8; zlib_at];
+        out.extend_from_slice(stream);
+        out
+    }
+
+    /// Sync word at byte 48 and an IDCODE write as the last two words.
+    fn bitfile(idcode: u32) -> Vec<u8> {
+        let mut bits = vec![0xFFu8; 48];
+        bits.extend([0xAA, 0x99, 0x55, 0x66]);
+        bits.extend([0x20, 0, 0, 0]);
+        bits.extend([0x30, 0x01, 0x80, 0x01]);
+        bits.extend(idcode.to_be_bytes());
+        bits
+    }
+
+    #[test]
+    fn deinterleave_known_vector() {
+        // 01 02 03 04 05 -> bit-reversed 80 40 C0 20 A0 -> pairs swapped.
+        assert_eq!(
+            deinterleave(vec![0x01, 0x02, 0x03, 0x04, 0x05]),
+            vec![0x40, 0x80, 0x20, 0xC0, 0xA0]
+        );
+        assert_eq!(deinterleave(vec![]), Vec::<u8>::new());
+        assert_eq!(deinterleave(vec![0x0F]), vec![0xF0]);
+    }
+
+    #[test]
+    fn unpack_recovers_the_bitstream() {
+        let bits = bitfile(0x0365_1093);
+        let got = unpack(&container(0x1a, &zlib(&to_nand_order(&bits)))).unwrap();
+        assert_eq!(got.bits, bits);
+        assert_eq!(got.sync_off, Some(48));
+        assert_eq!(got.idcode, Some(0x0365_1093));
+        assert_eq!(got.part(), "Kintex-7 XC7K325T");
+    }
+
+    #[test]
+    fn part_labels_unknown_and_missing_idcode() {
+        let mut b = Bitstream {
+            bits: vec![],
+            sync_off: None,
+            idcode: Some(0x0362_D093),
+        };
+        assert_eq!(b.part(), "Xilinx 7-series (unrecognised IDCODE)");
+        b.idcode = None;
+        assert_eq!(b.part(), "unknown (no IDCODE packet)");
+    }
+
+    #[test]
+    fn missing_or_cut_off_markers() {
+        assert_eq!(find_sync(&[0xAA, 0x99, 0x55]), None);
+        assert_eq!(find_idcode(&[0; 16]), None);
+        let bits = bitfile(0x1234_5678);
+        assert_eq!(find_idcode(&bits[..bits.len() - 1]), None);
+    }
+
+    #[test]
+    fn zlib_offset_prefers_the_documented_one() {
+        let mut buf = vec![0u8; 0x1c];
+        buf[2..4].copy_from_slice(&ZLIB_MAGIC);
+        buf[0x1a..0x1c].copy_from_slice(&ZLIB_MAGIC);
+        assert_eq!(find_zlib(&buf), Ok(0x1a));
+    }
+
+    #[test]
+    fn zlib_offset_is_searched_otherwise() {
+        assert_eq!(find_zlib(&container(40, &ZLIB_MAGIC)), Ok(40));
+        for len in [0, 1, 5, 0x1b, 64] {
+            assert!(find_zlib(&vec![0; len]).is_err());
+        }
+    }
+
+    #[test]
+    fn unpack_rejects_bad_input() {
+        assert!(unpack(&[0; 64]).is_err());
+        let z = zlib(&[3; 4000]);
+        assert!(unpack(&container(0x1a, &z[..z.len() - 6])).is_err());
+    }
+
+    #[test]
+    fn find_zlib_ignores_magic_before_the_payload_offset() {
+        let mut buf = container(40, &ZLIB_MAGIC);
+        buf[4..6].copy_from_slice(&ZLIB_MAGIC);
+        assert_eq!(find_zlib(&buf), Ok(40));
     }
 }
