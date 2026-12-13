@@ -77,7 +77,7 @@ spare/hdr dumps):
 | `fw-crypto/unpack_combo.py --extract` | `dsmc-fw-core unpack --extract` | `diff -r` of extracted trees **byte-identical** (combo slice 0x16: 414 files + bootloader; standalone v2 0x15: 414 files); bootloader sha256 + section summary identical | ✅ replaced; python removed |
 | `preset/red_preset.py read` | `dsmc-fw-core preset read` | identical `version:`/`name = value` output on every applicable preset (e.g. `SHELL_v2` 3 lines, `motion_camera` 298 lines); non-scheme files rejected by both | ✅ replaced; python removed |
 | `preset/red_preset.py make` | `dsmc-fw-core preset build` | cross-read identical (Rust-built reads in python and vice-versa; ciphertext differs only by the clear random per-page nonce, as python's own reruns do) | ✅ replaced; python removed |
-| `rom-recovery/host/nand_list.py` | `dsmc-fw-core recovery list` | prefix mode `diff`-identical (208 objects / 935 objects on `cam` / `full`) and `--raw` mode identical; full object graph, paths, sizes, sort order, and summary counts match | ✅ replaced; python removed |
+| `rom-recovery/host/nand_list.py` | `dsmc-fw-core recovery list` | prefix mode `diff`-identical (208 objects / 935 objects on `cam` / `full`) and `--raw` mode identical; full object graph, paths, sizes, sort order, and summary counts match. Since then, on equal `seq` the later page wins (the python kept the first) | ✅ replaced; python removed |
 
 **The python it replaced (`fw-crypto/unpack_combo.py`, `preset/red_preset.py`,
 `rom-recovery/host/nand_list.py`) has been removed** from this repo; the keys in

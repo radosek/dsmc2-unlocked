@@ -367,7 +367,10 @@ mod tests {
     fn read_pack_rejects_bad_fstype() {
         let mut section = vec![0u8; 16];
         section[0] = 9; // unsupported fstype
-        assert!(matches!(read_pack(&section), Err(Error::UnsupportedFsType(9))));
+        assert!(matches!(
+            read_pack(&section),
+            Err(Error::UnsupportedFsType(9))
+        ));
     }
 
     #[test]
@@ -375,5 +378,322 @@ mod tests {
         let (v2, v3) = default_key_paths(Path::new("/x/tools"));
         assert!(v2.ends_with("fw_v2_privkey.der"));
         assert!(v3.ends_with("fw_v3_privkey.der"));
+    }
+
+    // Throwaway RSA-2048 key and OAEP(SHA1, "dsmc") blobs made with `openssl`
+    // (genrsa / pkeyutl), so the unwrap is checked against another implementation.
+    // Hex because .gitignore excludes *.der and *.bin.
+    const RC4_KEY: &[u8] = b"dsmc-test-rc4-key-0123456789abcd";
+
+    fn unhex(s: &str) -> Vec<u8> {
+        let d: Vec<u8> = s.bytes().filter(u8::is_ascii_hexdigit).collect();
+        d.chunks(2)
+            .map(|c| u8::from_str_radix(std::str::from_utf8(c).unwrap(), 16).unwrap())
+            .collect()
+    }
+    fn key_der() -> Vec<u8> {
+        unhex(include_str!("testdata/oaep_test_key.der.hex"))
+    }
+
+    fn zlib(data: &[u8]) -> Vec<u8> {
+        use std::io::Write;
+        let mut enc = flate2::write::ZlibEncoder::new(Vec::new(), Default::default());
+        enc.write_all(data).unwrap();
+        enc.finish().unwrap()
+    }
+
+    fn envelope(version: u8, plain_header: &[u8]) -> Vec<u8> {
+        let mut out = b"DSMC".to_vec();
+        out.push(version);
+        out.resize(265, 0);
+        out.extend(unhex(include_str!("testdata/oaep_blob.hex")));
+        out.extend(rc4(RC4_KEY, plain_header));
+        out
+    }
+
+    fn v3_package(count: u32, entries: &[(u16, u32, u32)]) -> Vec<u8> {
+        let mut toc = vec![0u8; 0x400];
+        toc[..4].copy_from_slice(&count.to_le_bytes());
+        for (i, (cam, off, size)) in entries.iter().enumerate() {
+            let at = 4 + i * 10;
+            toc[at..at + 2].copy_from_slice(&cam.to_le_bytes());
+            toc[at + 2..at + 6].copy_from_slice(&off.to_le_bytes());
+            toc[at + 6..at + 10].copy_from_slice(&size.to_le_bytes());
+        }
+        envelope(3, &toc)
+    }
+
+    fn v2_header(camera: u16, count: u8, entries: &[(u8, u32, u32)]) -> Vec<u8> {
+        let mut h = vec![0u8; 0x1200];
+        h[2..4].copy_from_slice(&camera.to_le_bytes());
+        h[0x24] = count;
+        for (i, (kind, off, len)) in entries.iter().enumerate() {
+            let at = 0x25 + i * 265;
+            h[at] = *kind;
+            h[at + 1..at + 5].copy_from_slice(&off.to_le_bytes());
+            h[at + 5..at + 9].copy_from_slice(&len.to_le_bytes());
+        }
+        h
+    }
+
+    /// A whole v2 package; each section is encrypted with a fresh RC4 stream.
+    fn v2_package(camera: u16, sections: &[(u8, Vec<u8>)]) -> Vec<u8> {
+        let mut off = (521 + 0x1200) as u32;
+        let mut entries = Vec::new();
+        for (kind, body) in sections {
+            entries.push((*kind, off, body.len() as u32));
+            off += body.len() as u32;
+        }
+        let mut out = envelope(2, &v2_header(camera, sections.len() as u8, &entries));
+        for (_, body) in sections {
+            out.extend(rc4(RC4_KEY, body));
+        }
+        out
+    }
+
+    fn pack(files: &[(&[u8], u32, &[u8])]) -> Vec<u8> {
+        let mut out = vec![0u8];
+        out.extend((files.len() as u16).to_le_bytes());
+        for (name, ulen, blob) in files {
+            out.extend((blob.len() as u32).to_le_bytes());
+            out.extend(ulen.to_le_bytes());
+            let mut field = [0u8; 256];
+            field[..name.len()].copy_from_slice(name);
+            out.extend(field);
+            out.extend_from_slice(blob);
+        }
+        out
+    }
+
+    fn key_file() -> (PathBuf, impl Drop) {
+        struct Remove(PathBuf);
+        impl Drop for Remove {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_file(&self.0);
+            }
+        }
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let p = std::env::temp_dir().join(format!(
+            "dsmc-fw-core-test-key-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::write(&p, key_der()).unwrap();
+        (p.clone(), Remove(p))
+    }
+
+    #[test]
+    fn magic_needs_the_version_byte() {
+        assert!(!is_v2(b"DSMC"));
+        assert!(!is_v3(b"DSMC"));
+        assert!(is_v2(b"DSMC\x02"));
+        assert!(is_v3(b"DSMC\x03"));
+    }
+
+    #[test]
+    fn v3_toc_entries_are_decoded() {
+        let entries = [(0x0116, 0x0102_0304, 0x0506_0708), (0x15, 0x2000, 0x3000)];
+        let buf = v3_package(2, &entries);
+        assert_eq!(buf.len(), 521 + 0x400);
+        let want: Vec<TocEntry> = entries
+            .iter()
+            .map(|&(camera_type, offset, size)| TocEntry {
+                camera_type,
+                offset,
+                size,
+            })
+            .collect();
+        assert_eq!(parse_v3_der(&buf, &key_der()).unwrap(), want);
+        let (path, _guard) = key_file();
+        assert_eq!(parse_v3(&buf, &path).unwrap(), want);
+    }
+
+    #[test]
+    fn v3_length_and_count_limits() {
+        let der = key_der();
+        let buf = v3_package(0, &[]);
+        assert!(matches!(
+            parse_v3_der(&buf[..buf.len() - 1], &der),
+            Err(Error::Truncated)
+        ));
+        // 4 + 102 * 10 == 0x400: the last count that fits the TOC.
+        let full = parse_v3_der(&v3_package(102, &[]), &der).unwrap();
+        assert_eq!(full.len(), 102);
+        for n in [103, u32::MAX] {
+            assert!(matches!(
+                parse_v3_der(&v3_package(n, &[]), &der),
+                Err(Error::Truncated)
+            ));
+        }
+    }
+
+    #[test]
+    fn v2_header_fields_are_decoded() {
+        let entries = [
+            (2, 0x0102_0304, 0x0506_0708),
+            (3, 0x1112_1314, 0x1516_1718),
+            (4, 0x2122_2324, 0x2526_2728),
+        ];
+        let buf = envelope(2, &v2_header(0x1234, 3, &entries));
+        assert_eq!(buf.len(), 521 + 0x1200);
+        let (path, _guard) = key_file();
+        for h in [
+            parse_v2_der(&buf, &key_der()).unwrap(),
+            parse_v2(&buf, &path).unwrap(),
+        ] {
+            assert_eq!(h.camera_type, 0x1234);
+            assert_eq!(h.rc4_key, RC4_KEY);
+            let got: Vec<(u8, u32, u32)> =
+                h.sections.iter().map(|s| (s.kind, s.off, s.len)).collect();
+            assert_eq!(got, entries);
+        }
+        assert!(matches!(
+            parse_v2_der(&buf[..buf.len() - 1], &key_der()),
+            Err(Error::Truncated)
+        ));
+    }
+
+    #[test]
+    fn v2_section_count_must_fit_the_header() {
+        // (0x1200 - 0x25) / 265 == 17 whole entries.
+        let der = key_der();
+        let ok = parse_v2_der(&envelope(2, &v2_header(1, 17, &[])), &der).unwrap();
+        assert_eq!(ok.sections.len(), 17);
+        assert!(matches!(
+            parse_v2_der(&envelope(2, &v2_header(1, 18, &[])), &der),
+            Err(Error::Truncated)
+        ));
+    }
+
+    #[test]
+    fn key_and_unwrap_failures() {
+        let buf = v2_package(1, &[]);
+        assert!(matches!(
+            parse_v2(&buf, Path::new("/nonexistent.der")),
+            Err(Error::Key(_))
+        ));
+        assert!(matches!(
+            parse_v2_der(&buf, b"not a key"),
+            Err(Error::Key(_))
+        ));
+        let mut unlabelled = buf.clone();
+        unlabelled[265..521]
+            .copy_from_slice(&unhex(include_str!("testdata/oaep_blob_nolabel.hex")));
+        assert!(matches!(
+            parse_v2_der(&unlabelled, &key_der()),
+            Err(Error::Oaep(_))
+        ));
+    }
+
+    #[test]
+    fn read_pack_walks_entries() {
+        let long = [b'n'; 256];
+        let section = pack(&[
+            (b"/etc/caf\xe9", 0x0102_0304, b"first"),
+            (&long, 7, b""),
+            (b"z", 3, b"xyz"),
+        ]);
+        let files = read_pack(&section).unwrap();
+        let got: Vec<(&str, u32, &[u8])> = files
+            .iter()
+            .map(|f| (f.name.as_str(), f.ulen, f.blob.as_slice()))
+            .collect();
+        let long_name = "n".repeat(256);
+        assert_eq!(
+            got,
+            vec![
+                ("/etc/caf\u{e9}", 0x0102_0304, &b"first"[..]),
+                (long_name.as_str(), 7, &b""[..]),
+                ("z", 3, &b"xyz"[..]),
+            ]
+        );
+    }
+
+    #[test]
+    fn read_pack_minimum_size() {
+        assert!(read_pack(&[0, 0, 0]).unwrap().is_empty());
+        assert!(matches!(read_pack(&[0, 0]), Err(Error::Truncated)));
+    }
+
+    #[test]
+    fn extract_v2_decrypts_and_inflates() {
+        let boot = b"synthetic bootloader image".to_vec();
+        let mut boot_sec = b"REDZLIB0".to_vec();
+        boot_sec.extend(zlib(&boot));
+        let good = zlib(b"hello");
+        let short = zlib(b"abc");
+        let files = pack(&[
+            (b"/bin/good", 5, &good),
+            (b"wrong_len", 4, &short),
+            (b"stored", 6, b"not-z!"),
+        ]);
+        let buf = v2_package(
+            0x16,
+            &[(2, b"manifest".to_vec()), (3, boot_sec), (4, files)],
+        );
+        let (path, _guard) = key_file();
+        for x in [
+            extract_v2_der(&buf, &key_der()).unwrap(),
+            extract_v2(&buf, &path).unwrap(),
+        ] {
+            assert_eq!(x.camera_type, 0x16);
+            assert_eq!(x.sections.len(), 3);
+            assert_eq!(x.bootloader.as_deref(), Some(boot.as_slice()));
+            let got: Vec<_> = x
+                .files
+                .iter()
+                .map(|f| {
+                    let data = f.data.as_slice();
+                    (&*f.name, &*f.rel_path, data, f.ulen, f.size_ok)
+                })
+                .collect();
+            assert_eq!(
+                got,
+                vec![
+                    ("/bin/good", "bin/good", &b"hello"[..], 5, true),
+                    ("wrong_len", "wrong_len", &b"abc"[..], 4, false),
+                    ("stored", "stored", &b"not-z!"[..], 6, false),
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn extract_v2_rejects_bad_sections() {
+        let der = key_der();
+        let run = |sections: &[(u8, Vec<u8>)]| extract_v2_der(&v2_package(1, sections), &der);
+        for name in [&b".."[..], b"/../x", b"a/../../x"] {
+            let sec = pack(&[(name, 0, b"")]);
+            assert!(matches!(run(&[(4, sec)]), Err(Error::PathTraversal(_))));
+        }
+        assert!(matches!(run(&[(3, vec![0; 7])]), Err(Error::Truncated)));
+        assert!(matches!(run(&[(3, vec![0; 20])]), Err(Error::Zlib(_))));
+        let mut cut = vec![0; 8];
+        cut.extend(zlib(&[7; 4000]));
+        cut.truncate(cut.len() - 6);
+        assert!(matches!(run(&[(3, cut)]), Err(Error::Zlib(_))));
+        let mut short = v2_package(1, &[(2, vec![0; 10])]);
+        short.pop();
+        assert!(matches!(
+            extract_v2_der(&short, &der),
+            Err(Error::Truncated)
+        ));
+    }
+
+    #[test]
+    fn errors_describe_themselves() {
+        for (e, needle) in [
+            (Error::NotV3, "03"),
+            (Error::NotV2, "02"),
+            (Error::Truncated, "truncated"),
+            (Error::Key("why-k".into()), "why-k"),
+            (Error::Oaep("why-o".into()), "why-o"),
+            (Error::UnsupportedFsType(9), "9"),
+            (Error::PathTraversal("../p".into()), "../p"),
+            (Error::Zlib("why-z".into()), "why-z"),
+        ] {
+            assert!(e.to_string().contains(needle), "{e:?}");
+        }
     }
 }

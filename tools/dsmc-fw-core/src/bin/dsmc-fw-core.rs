@@ -525,21 +525,18 @@ fn recovery_list(args: &[String]) -> Result<(), String> {
 /// chunks (first 288 data bytes), matching nand_list.py `--raw`.
 fn load_raw(path: &str, stride: usize) -> Result<NandDump, String> {
     let f = std::fs::read(path).map_err(|e| e.to_string())?;
-    let mut tagged = Vec::new();
-    let mut headers = Vec::new();
-    for p in 0..(f.len() / stride) {
-        let b = p * stride;
-        let sp = &f[b + recovery::PAGE_DATA..b + recovery::PAGE_DATA + recovery::PAGE_SPARE];
-        if let Some(tag) = recovery::parse_spare(sp) {
-            tagged.push((p as u64, tag));
-            if recovery::is_header_chunk(&tag) {
-                headers.push(recovery::HeaderChunk {
-                    page: p as u64,
-                    data: f[b..b + 288].to_vec(),
-                });
+    let tagged = recovery::iter_raw_tags(&f, stride)?;
+    let headers = tagged
+        .iter()
+        .filter(|(_, tag)| recovery::is_header_chunk(tag))
+        .map(|&(page, _)| {
+            let b = page as usize * stride;
+            recovery::HeaderChunk {
+                page,
+                data: f[b..b + 288].to_vec(),
             }
-        }
-    }
+        })
+        .collect();
     Ok((tagged, headers))
 }
 

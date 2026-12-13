@@ -228,10 +228,11 @@ pub fn parse_tar(buf: &[u8]) -> Result<Vec<TarMember>, Error> {
             .ok_or_else(|| Error::Tar(format!("bad size field for {name:?}")))?;
         let typeflag = hdr[156];
         let data_start = off + 512;
-        let data_end = data_start + size;
-        if data_end > buf.len() {
-            return Err(Error::Tar(format!("member {name:?} runs past end of archive")));
-        }
+        // checked: usize is 32-bit on wasm, where a corrupt size field can wrap.
+        let data_end = data_start
+            .checked_add(size)
+            .filter(|&end| end <= buf.len())
+            .ok_or_else(|| Error::Tar(format!("member {name:?} runs past end of archive")))?;
         // '0' or '\0' = regular file. We only care about regular files.
         if typeflag == b'0' || typeflag == 0 {
             members.push(TarMember {
@@ -240,8 +241,8 @@ pub fn parse_tar(buf: &[u8]) -> Result<Vec<TarMember>, Error> {
             });
         }
         // advance past data, rounded up to the 512-byte block.
-        let padded = size.div_ceil(512) * 512;
-        off = data_start + padded;
+        let padded = size.div_ceil(512).saturating_mul(512);
+        off = data_start.saturating_add(padded);
     }
     Ok(members)
 }
@@ -254,6 +255,7 @@ fn cstr(b: &[u8]) -> String {
 fn parse_octal(b: &[u8]) -> Option<usize> {
     let s: String = b
         .iter()
+        .skip_while(|&&c| c == b' ')
         .take_while(|&&c| c != 0 && c != b' ')
         .map(|&c| c as char)
         .collect();
@@ -355,8 +357,7 @@ mod tests {
         // Encrypt a known plaintext with the same KDF+CBC by hand, then decrypt.
         let salt = [9u8, 8, 7, 6, 5, 4, 3, 2];
         let (k, iv) = bytes_to_key(KEY, &salt, 32, 16);
-        let pt = b"hello redone firmware, this is a test payload!!!"; // 47 bytes
-        // PKCS#7 pad to 48
+        let pt = b"hello redone firmware, this is a test payload!!!"; // 47 bytes, padded to 48 below
         let mut padded = pt.to_vec();
         let pad = 16 - (padded.len() % 16);
         padded.extend(std::iter::repeat(pad as u8).take(pad));
@@ -401,7 +402,10 @@ mod tests {
             "",
             ".",
         ] {
-            assert!(matches!(safe_member(bad), Err(Error::PathTraversal(_))), "accepted {bad:?}");
+            assert!(
+                matches!(safe_member(bad), Err(Error::PathTraversal(_))),
+                "accepted {bad:?}"
+            );
         }
     }
 
@@ -418,5 +422,187 @@ mod tests {
         let mut tar = hdr.to_vec();
         tar.extend_from_slice(&[0u8; 1024]); // two zero blocks = end
         assert!(matches!(unpack(&tar), Err(Error::PathTraversal(_))));
+    }
+
+    // Ciphertexts and key material below come from the openssl CLI:
+    // `enc -aes-256-cbc -md md5 -pass pass:<KEY> -S <salt>` over `gzip -n` output.
+    const ENC_1: &str = "53616c7465645f5fa1b2c3d4e5f60701fe0222584370671e4b8ed71ce58cb4c1\
+                         9590a25014a54f780e3ffef67b1bf45d60ec385745094825aa1160bc55c246e8";
+    const ENC_3: &str = "53616c7465645f5fa1b2c3d4e5f6070366915faa85fb186827b0f86d606d1fc2\
+                         16aa0127b2418b8bf3beb4a7286f1d6b5babb5d1a3bbcde4e4d462c56c063e5e";
+
+    fn unhex(s: &str) -> Vec<u8> {
+        (0..s.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
+            .collect()
+    }
+
+    /// One ustar header + payload, padded to 512.
+    fn entry(name: &str, typeflag: u8, data: &[u8]) -> Vec<u8> {
+        let mut h = vec![0u8; 512];
+        h[..name.len()].copy_from_slice(name.as_bytes());
+        h[124..135].copy_from_slice(format!("{:011o}", data.len()).as_bytes());
+        h[156] = typeflag;
+        h.extend_from_slice(data);
+        h.resize(512 + data.len().div_ceil(512) * 512, 0);
+        h
+    }
+
+    fn members(tar: &[u8]) -> Vec<(String, Vec<u8>)> {
+        parse_tar(tar)
+            .unwrap()
+            .into_iter()
+            .map(|m| (m.name, m.data))
+            .collect()
+    }
+
+    #[test]
+    fn bytes_to_key_matches_openssl_output() {
+        let salt = [1u8, 2, 3, 4, 5, 6, 7, 8];
+        let key = unhex("e842415688225a681f015dfab710907261dfd4074ff3f115b45c63bca7a00373");
+        let (k, iv) = bytes_to_key(KEY, &salt, 32, 16);
+        assert_eq!(k, key);
+        assert_eq!(iv, unhex("4c309dd8e9af6314499023e5c44f89ac"));
+        // -aes-256-ecb: same key, no IV.
+        assert_eq!(bytes_to_key(KEY, &salt, 32, 0), (key, vec![]));
+    }
+
+    #[test]
+    fn unpack_full_archive() {
+        let sig2 = [0x22u8; 128];
+        let sig4 = [0x44u8; 128];
+        let mut tar = entry("redone.1", b'0', &unhex(ENC_1));
+        tar.extend(entry("redone.2", b'0', &sig2));
+        tar.extend(entry("redone.3", b'0', &unhex(ENC_3)));
+        tar.extend(entry("redone.4", b'0', &sig4));
+        tar.extend([0u8; 1024]);
+        let got: Vec<(bool, String, String, Vec<u8>)> = unpack(&tar)
+            .unwrap()
+            .into_iter()
+            .map(|o| match o {
+                Output::Payload {
+                    member,
+                    out_name,
+                    data,
+                } => (true, member, out_name, data),
+                Output::Signature {
+                    member,
+                    out_name,
+                    data,
+                } => (false, member, out_name, data),
+            })
+            .collect();
+        let row = |p, m: &str, o: &str, d: &[u8]| (p, m.to_string(), o.to_string(), d.to_vec());
+        assert_eq!(
+            got,
+            vec![
+                row(
+                    true,
+                    "redone.1",
+                    "SundanceBootable.bin",
+                    b"synthetic VxWorks image"
+                ),
+                row(false, "redone.2", "redone.2.sig", &sig2),
+                row(
+                    true,
+                    "redone.3",
+                    "iofpga_top.bin",
+                    b"synthetic IOFPGA bitstream"
+                ),
+                row(false, "redone.4", "redone.4.sig", &sig4),
+            ]
+        );
+    }
+
+    #[test]
+    fn decrypt_blob_header_checks() {
+        for bad in [
+            &b""[..],
+            b"Salt",
+            b"Salted__1234567",
+            b"Unsalted12345678abcdefgh",
+        ] {
+            assert!(matches!(decrypt_blob(bad), Err(Error::NotSalted)));
+        }
+        // 16 bytes is a complete header, whatever is then said about the empty body.
+        assert!(!matches!(
+            decrypt_blob(b"Salted__12345678"),
+            Err(Error::NotSalted)
+        ));
+        assert!(matches!(
+            decrypt_blob(&unhex(ENC_1)[..63]),
+            Err(Error::BadBlockLen)
+        ));
+    }
+
+    #[test]
+    fn corrupt_gzip_is_an_error() {
+        assert!(matches!(gunzip(b"not gzip data"), Err(Error::Gzip(_))));
+    }
+
+    #[test]
+    fn tar_members_and_padding() {
+        let a: Vec<u8> = (0..513).map(|i| (i % 251) as u8 + 1).collect();
+        let mut tar = entry("a", b'0', &a);
+        tar.extend(entry("dir", b'5', b""));
+        tar.extend(entry("sized-dir", b'5', &[9; 10]));
+        tar.extend(entry("b", 0, b"bee"));
+        tar.extend(entry("empty", b'0', b""));
+        tar.extend(entry("c", b'0', &[5; 512]));
+        let want = vec![
+            ("a".to_string(), a),
+            ("b".to_string(), b"bee".to_vec()),
+            ("empty".to_string(), vec![]),
+            ("c".to_string(), vec![5; 512]),
+        ];
+        // The last member ends exactly at the end of the buffer.
+        assert_eq!(members(&tar), want);
+        // Nothing after the zero block is read.
+        tar.extend([0u8; 512]);
+        tar.extend(entry("after-end", b'0', b"x"));
+        assert_eq!(members(&tar), want);
+    }
+
+    #[test]
+    fn tar_short_or_truncated() {
+        assert!(members(&[]).is_empty());
+        assert!(members(&[1; 511]).is_empty());
+        let tar = entry("a", b'0', &[1; 600]);
+        assert!(matches!(parse_tar(&tar[..512 + 599]), Err(Error::Tar(_))));
+        assert_eq!(members(&tar[..512 + 600]).len(), 1);
+    }
+
+    #[test]
+    fn tar_name_and_size_fields() {
+        let long = "n".repeat(100);
+        assert_eq!(members(&entry(&long, b'0', b"d"))[0].0, long);
+        let mut bad = entry("x", b'0', b"");
+        bad[124..136].copy_from_slice(b"0000000009\0\0");
+        assert!(matches!(parse_tar(&bad), Err(Error::Tar(_))));
+    }
+
+    #[test]
+    fn octal_fields() {
+        assert_eq!(parse_octal(b"00000001750\0"), Some(1000));
+        assert_eq!(parse_octal(b"750 \0junk"), Some(488));
+        assert_eq!(parse_octal(b"17\x0099"), Some(15));
+        assert_eq!(parse_octal(b"\0\0\0"), Some(0));
+        assert_eq!(parse_octal(b"   750 \0"), Some(488));
+        assert_eq!(parse_octal(b"8\0"), None);
+    }
+
+    #[test]
+    fn errors_describe_themselves() {
+        for (e, needle) in [
+            (Error::NotSalted, "Salted__"),
+            (Error::BadBlockLen, "16"),
+            (Error::BadPadding, "PKCS#7"),
+            (Error::Gzip("why-g".into()), "why-g"),
+            (Error::Tar("why-t".into()), "why-t"),
+            (Error::PathTraversal("../p".into()), "../p"),
+        ] {
+            assert!(e.to_string().contains(needle), "{e:?}");
+        }
     }
 }
