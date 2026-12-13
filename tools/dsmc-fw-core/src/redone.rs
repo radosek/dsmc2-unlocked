@@ -228,10 +228,11 @@ pub fn parse_tar(buf: &[u8]) -> Result<Vec<TarMember>, Error> {
             .ok_or_else(|| Error::Tar(format!("bad size field for {name:?}")))?;
         let typeflag = hdr[156];
         let data_start = off + 512;
-        let data_end = data_start + size;
-        if data_end > buf.len() {
-            return Err(Error::Tar(format!("member {name:?} runs past end of archive")));
-        }
+        // checked: usize is 32-bit on wasm, where a corrupt size field can wrap.
+        let data_end = data_start
+            .checked_add(size)
+            .filter(|&end| end <= buf.len())
+            .ok_or_else(|| Error::Tar(format!("member {name:?} runs past end of archive")))?;
         // '0' or '\0' = regular file. We only care about regular files.
         if typeflag == b'0' || typeflag == 0 {
             members.push(TarMember {
@@ -240,8 +241,8 @@ pub fn parse_tar(buf: &[u8]) -> Result<Vec<TarMember>, Error> {
             });
         }
         // advance past data, rounded up to the 512-byte block.
-        let padded = size.div_ceil(512) * 512;
-        off = data_start + padded;
+        let padded = size.div_ceil(512).saturating_mul(512);
+        off = data_start.saturating_add(padded);
     }
     Ok(members)
 }

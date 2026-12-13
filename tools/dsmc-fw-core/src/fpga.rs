@@ -86,8 +86,8 @@ fn deinterleave(mut raw: Vec<u8>) -> Vec<u8> {
 }
 
 /// Find the zlib stream inside the container. The stream begins at the first
-/// `78 9c` at or after the fixed 0x1a offset (searched, not assumed, so an
-/// off-by-header variant still decodes).
+/// `78 9c` at or after the fixed 0x1a offset (searched, not assumed, so a
+/// variant with a longer header still decodes).
 fn find_zlib(buf: &[u8]) -> Result<usize, String> {
     buf.get(0x1a..)
         .and_then(|tail| tail.windows(2).position(|w| w == ZLIB_MAGIC))

@@ -108,7 +108,11 @@ pub fn is_header_chunk(tag: &SpareTag) -> bool {
 
 /// Iterate a raw programmer dump (data+spare interleaved at `stride`), yielding
 /// (page_index, SpareTag) for every tagged page. Read-only enumeration.
-pub fn iter_raw_tags(dump: &[u8], stride: usize) -> Vec<(u64, SpareTag)> {
+pub fn iter_raw_tags(dump: &[u8], stride: usize) -> Result<Vec<(u64, SpareTag)>, String> {
+    let min = PAGE_DATA + PAGE_SPARE;
+    if stride < min {
+        return Err(format!("--stride must be at least {min}"));
+    }
     let mut out = Vec::new();
     let npages = dump.len() / stride;
     for p in 0..npages {
@@ -118,7 +122,7 @@ pub fn iter_raw_tags(dump: &[u8], stride: usize) -> Vec<(u64, SpareTag)> {
             out.push((p as u64, tag));
         }
     }
-    out
+    Ok(out)
 }
 
 /// A yaffs2 object-header chunk (288 data bytes) tied to its page index.
@@ -156,8 +160,11 @@ fn kind_name(t: u32) -> &'static str {
 }
 
 /// Reconstruct the yaffs2 object list from the tagged pages + header chunks,
-/// byte-for-byte matching `nand_list.py`'s object graph, path building, and size
-/// aggregation. `tagged` = (page, tag) for every non-erased page (as python's
+/// following `nand_list.py`'s object graph, path building, and size aggregation,
+/// except that on equal `seq` the later page wins (the script kept the first).
+/// A file's size is the sum of every data chunk still on NAND, so one that was
+/// truncated can list too large: the header's size field lies past the 288
+/// header bytes the SPL dump keeps. `tagged` = (page, tag) for every non-erased page (as python's
 /// `pages`); `headers` = the object-header chunks (as python's `hdrs`).
 pub fn list_objects(tagged: &[(u64, SpareTag)], headers: &[HeaderChunk]) -> NandListing {
     use std::collections::HashMap;
@@ -334,7 +341,8 @@ mod tests {
         // page 1 spare: set a valid tag
         let b = RAW_STRIDE + PAGE_DATA;
         dump[b + 20..b + 24].copy_from_slice(&0x55u32.to_le_bytes());
-        let tags = iter_raw_tags(&dump, RAW_STRIDE);
+        let tags = iter_raw_tags(&dump, RAW_STRIDE).unwrap();
+        assert!(iter_raw_tags(&dump, 0).is_err());
         assert_eq!(tags.len(), 1);
         assert_eq!(tags[0].0, 1);
         assert_eq!(tags[0].1.obj_id, 0x55);
