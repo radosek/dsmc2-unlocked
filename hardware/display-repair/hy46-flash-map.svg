@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 520" width="920" height="520">
+<rect x="0.5" y="0.5" width="919" height="519" rx="10" fill="#ffffff" stroke="#d1d9e0"/>
+<text x="28" y="38" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="19" font-weight="600" fill="#1f2328" text-anchor="start">Hycon HY4614B flash map and the address byte</text>
+<text x="28" y="60" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#59636e" text-anchor="start">The same location has three different numbers depending on the command used.</text>
+<rect x="40" y="86" width="840" height="34" rx="0" fill="#f6f8fa" stroke="#d1d9e0" stroke-width="1"/>
+<text x="54" y="108" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#59636e" text-anchor="start">Region</text>
+<text x="354" y="108" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#59636e" text-anchor="start">Flash address</text>
+<text x="524" y="108" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#59636e" text-anchor="start">Read / checksum offset</text>
+<text x="714" y="108" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#59636e" text-anchor="start">Write-packet offset</text>
+<rect x="40" y="120" width="840" height="40" rx="0" fill="#fff" stroke="#d1d9e0" stroke-width="1"/>
+<text x="54" y="145" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#1f2328" text-anchor="start">Bootloader, 4 KB</text>
+<text x="354" y="145" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" font-weight="400" fill="#1f2328" text-anchor="start">0x90000</text>
+<text x="524" y="145" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#59636e" text-anchor="start">not used</text>
+<text x="714" y="145" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#59636e" text-anchor="start">never written</text>
+<rect x="40" y="160" width="840" height="40" rx="0" fill="#fff" stroke="#d1d9e0" stroke-width="1"/>
+<text x="54" y="185" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#1f2328" text-anchor="start">Application, 59 KB</text>
+<text x="354" y="185" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" font-weight="400" fill="#1f2328" text-anchor="start">0x91000</text>
+<text x="524" y="185" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" font-weight="400" fill="#1f2328" text-anchor="start">0x1000</text>
+<text x="714" y="185" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" font-weight="400" fill="#1f2328" text-anchor="start">0x0000</text>
+<rect x="40" y="200" width="840" height="40" rx="0" fill="#fff" stroke="#d1d9e0" stroke-width="1"/>
+<text x="54" y="225" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#1f2328" text-anchor="start">Hardware settings, 256 B</text>
+<text x="354" y="225" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" font-weight="400" fill="#1f2328" text-anchor="start">0x9FD00</text>
+<text x="524" y="225" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" font-weight="400" fill="#1f2328" text-anchor="start">0xFD00</text>
+<text x="714" y="225" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" font-weight="400" fill="#1f2328" text-anchor="start">0xED00</text>
+<rect x="40" y="240" width="840" height="40" rx="0" fill="#fff8c5" stroke="#d1d9e0" stroke-width="1"/>
+<text x="54" y="265" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#1f2328" text-anchor="start">Software settings, 256 B</text>
+<text x="354" y="265" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" font-weight="400" fill="#1f2328" text-anchor="start">0x9FE00</text>
+<text x="524" y="265" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" font-weight="400" fill="#1f2328" text-anchor="start">0xFE00</text>
+<text x="714" y="265" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" font-weight="400" fill="#1f2328" text-anchor="start">0xEE00</text>
+<text x="40" y="312" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="600" fill="#1f2328" text-anchor="start">Inside the software settings block</text>
+<rect x="40" y="326" width="840" height="44" rx="0" fill="#f6f8fa" stroke="#d1d9e0" stroke-width="1"/>
+<rect x="150" y="326" width="120" height="44" rx="0" fill="#f5d98a" stroke="#9a6700" stroke-width="2"/>
+<text x="210" y="345" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" font-weight="600" fill="#1f2328" text-anchor="middle">+0x15</text>
+<text x="210" y="362" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600" fill="#1f2328" text-anchor="middle">I2C address</text>
+<rect x="520" y="326" width="150" height="44" rx="0" fill="#ddf4ff" stroke="#0969da" stroke-width="1.5"/>
+<text x="595" y="345" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12.5" font-weight="600" fill="#0969da" text-anchor="middle">+0x78 to +0x7F</text>
+<text x="595" y="362" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="400" fill="#0969da" text-anchor="middle">firmware version</text>
+<text x="54" y="353" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#59636e" text-anchor="start">+0x00</text>
+<text x="866" y="353" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#59636e" text-anchor="end">+0xFF</text>
+<text x="40" y="402" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#1f2328" text-anchor="start">Address byte: flash 0x9FE15, read at 0xFE15, written at 0xEE15. Stored shifted left one bit:</text>
+<text x="40" y="426" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" font-weight="600" fill="#1f2328" text-anchor="start">70 = address 0x38 (as supplied)</text>
+<text x="400" y="426" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" font-weight="600" fill="#1f2328" text-anchor="start">7C = address 0x3E (what the camera polls)</text>
+<text x="40" y="456" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#1a7f37" text-anchor="start">70 to 7C only sets bits, so it needs write-enable and two write packets, with no erase.</text>
+<text x="40" y="478" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#59636e" text-anchor="start">The byte at +0x79 also holds 70 but belongs to the version field. Leave it alone.</text>
+<text x="40" y="500" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#cf222e" text-anchor="start">Never send FF 91: it erases the whole application area.</text>
+</svg>

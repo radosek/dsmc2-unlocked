@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 500" width="920" height="500">
+<rect x="0.5" y="0.5" width="919" height="499" rx="10" fill="#ffffff" stroke="#d1d9e0"/>
+<text x="28" y="38" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="19" font-weight="600" fill="#1f2328" text-anchor="start">U8 configuration flash: layout</text>
+<text x="28" y="60" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#59636e" text-anchor="start">Micron MT28EW256ABA (rev 5 board), 32 MB. Read out of one rev 5 LSB over JTAG. Not drawn to scale.</text>
+<rect x="150" y="96" width="250" height="46" rx="0" fill="#fff8c5" stroke="#8c959f" stroke-width="1"/>
+<text x="275.0" y="124.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="600" fill="#1f2328" text-anchor="middle">Block 0</text>
+<text x="138" y="101" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12.5" font-weight="400" fill="#1f2328" text-anchor="end">0x000000</text>
+<rect x="150" y="142" width="250" height="34" rx="0" fill="#f5d98a" stroke="#8c959f" stroke-width="1"/>
+<text x="275.0" y="164.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="600" fill="#1f2328" text-anchor="middle">Jump stub</text>
+<text x="138" y="147" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12.5" font-weight="400" fill="#1f2328" text-anchor="end">0x01FFFC</text>
+<rect x="150" y="176" width="250" height="104" rx="0" fill="#ddf4ff" stroke="#8c959f" stroke-width="1"/>
+<text x="275.0" y="233.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="600" fill="#0969da" text-anchor="middle">FACTORY image</text>
+<text x="138" y="181" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12.5" font-weight="400" fill="#1f2328" text-anchor="end">0x020050</text>
+<rect x="150" y="280" width="250" height="104" rx="0" fill="#dafbe1" stroke="#8c959f" stroke-width="1"/>
+<text x="275.0" y="337.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="600" fill="#1a7f37" text-anchor="middle">UPGRADE image</text>
+<text x="138" y="285" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12.5" font-weight="400" fill="#1f2328" text-anchor="end">0xB20000</text>
+<rect x="150" y="384" width="250" height="40" rx="0" fill="#f6f8fa" stroke="#8c959f" stroke-width="1"/>
+<text x="275.0" y="409.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="600" fill="#59636e" text-anchor="middle">unused</text>
+<text x="138" y="389" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12.5" font-weight="400" fill="#1f2328" text-anchor="end">0x1620000</text>
+<text x="138" y="429" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12.5" font-weight="400" fill="#1f2328" text-anchor="end">0x2000000</text>
+<text x="428" y="116" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#1f2328" text-anchor="start">Mostly blank</text>
+<text x="428" y="135" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#59636e" text-anchor="start">The stub&#x27;s first words sit at the very top of this block.</text>
+<circle cx="437" cy="151.5" r="10" fill="#9a6700"/>
+<text x="437" y="156" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="600" fill="#fff" text-anchor="middle">1</text>
+<text x="456" y="156" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#9a6700" text-anchor="start">The FPGA starts reading here</text>
+<text x="456" y="175" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#59636e" text-anchor="start">Told to restart from 0xB20000 (the upgrade image).</text>
+<circle cx="437" cy="195.5" r="10" fill="#0969da"/>
+<text x="437" y="200" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="600" fill="#fff" text-anchor="middle">3</text>
+<text x="456" y="200" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#0969da" text-anchor="start">Fallback</text>
+<text x="456" y="219" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#59636e" text-anchor="start">Loads only if the upgrade image fails. 0xB00000 bytes,</text>
+<text x="456" y="236" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#59636e" text-anchor="start">written at manufacture. Not in any firmware package:</text>
+<text x="456" y="253" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#59636e" text-anchor="start">back it up from the chip before any erase.</text>
+<circle cx="437" cy="299.5" r="10" fill="#1a7f37"/>
+<text x="437" y="304" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="600" fill="#fff" text-anchor="middle">2</text>
+<text x="456" y="304" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#1a7f37" text-anchor="start">Normal boot</text>
+<text x="456" y="323" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#59636e" text-anchor="start">The image a healthy board runs. 0xB00000 bytes.</text>
+<text x="456" y="340" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#59636e" text-anchor="start">Firmware updates rewrite this slot and no other.</text>
+<text x="456" y="357" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#59636e" text-anchor="start">On firmware 7.4.1: the content of wlsbfpga.5.bin.</text>
+<text x="28" y="462" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#59636e" text-anchor="start">The factory image begins 0x50 bytes into its slot (slot start 0x020000), behind the jump stub.</text>
+<text x="28" y="482" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#59636e" text-anchor="start">A rev 4 board uses a different flash part (P30, 512 Mbit); its layout has not been read out.</text>
+</svg>
